@@ -21,13 +21,15 @@ interface ConfigureViewProps {
   onLaunch: (params: SimulationParams) => Promise<void>;
   isLaunching: boolean;
   isRunning: boolean;
+  onConfigChange?: (params: SimulationParams) => void;
 }
 
 export const ConfigureView: React.FC<ConfigureViewProps> = ({
   systemInfo,
   onLaunch,
   isLaunching,
-  isRunning
+  isRunning,
+  onConfigChange
 }) => {
   // Preset dimension mappings (matching setup.cpp D3Q19 allocation)
   const PRESET_DIMENSIONS: Record<string, { nx: number; ny: number; nz: number; cells: number; vram: number; label: string; desc: string }> = {
@@ -205,6 +207,13 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
     export_frames: exportFrames,
     export_video_s: Number(exportVideoSeconds)
   };
+
+  // Broadcast configuration change to parent (App.tsx) whenever activePayload updates
+  useEffect(() => {
+    if (onConfigChange) {
+      onConfigChange(activePayload);
+    }
+  }, [meshVariant, gridPreset, timesteps, velocity, activeVram, exportVideoSeconds]);
 
   const handleReset = () => {
     setName('Fan Aerodynamics Benchmark');

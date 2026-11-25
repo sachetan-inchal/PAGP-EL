@@ -28,6 +28,7 @@ export function App() {
 
   // Simulation Lab state
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
+  const [simConfig, setSimConfig] = useState<SimulationParams | null>(null);
   const [simSubTab, setSimSubTab] = useState<'configure' | 'execution' | 'results' | 'history'>('configure');
   const [activeExpId, setActiveExpId] = useState<string | null>(null);
   const [selectedExpIdForResults, setSelectedExpIdForResults] = useState<string | null>(null);
@@ -178,6 +179,7 @@ export function App() {
                 onLaunch={handleLaunchSimulation}
                 isLaunching={isLaunching}
                 isRunning={isSimRunning}
+                onConfigChange={(cfg) => setSimConfig(cfg)}
               />
             )}
 
@@ -246,6 +248,7 @@ export function App() {
               setAccuracyResult(res);
               loadOverview();
             }}
+            linkedSimulationConfig={simConfig}
           />
         )}
       </main>

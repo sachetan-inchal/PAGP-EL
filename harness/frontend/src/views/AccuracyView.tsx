@@ -27,23 +27,43 @@ import {
   ResponsiveContainer,
   Legend
 } from 'recharts';
-import { AccuracyResult } from '../types';
+import { AccuracyResult, SimulationParams } from '../types';
 import { runMetric4Accuracy, getAutoTuneExportCSVUrl } from '../api';
 
 interface AccuracyViewProps {
   initialResult: AccuracyResult | null;
   onResultUpdated: (result: AccuracyResult) => void;
+  linkedSimulationConfig?: SimulationParams | null;
 }
 
 export const AccuracyView: React.FC<AccuracyViewProps> = ({
   initialResult,
-  onResultUpdated
+  onResultUpdated,
+  linkedSimulationConfig
 }) => {
-  const [gridSize, setGridSize] = useState<number>(48);
-  const [timesteps, setTimesteps] = useState<number>(25);
+  // Map simulation grid preset to grid size (small: 48, medium: 64, large: 96)
+  const defaultGrid = linkedSimulationConfig?.grid_preset === 'medium' ? 64
+    : linkedSimulationConfig?.grid_preset === 'large' ? 96
+    : 48;
+
+  const [gridSize, setGridSize] = useState<number>(defaultGrid);
+  const [timesteps, setTimesteps] = useState<number>(linkedSimulationConfig?.timesteps ? Math.min(linkedSimulationConfig.timesteps, 500) : 30);
   const [tolerancePct, setTolerancePct] = useState<number>(0.50);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Auto-sync when linkedSimulationConfig changes
+  React.useEffect(() => {
+    if (linkedSimulationConfig) {
+      if (linkedSimulationConfig.grid_preset === 'medium') setGridSize(64);
+      else if (linkedSimulationConfig.grid_preset === 'large') setGridSize(96);
+      else setGridSize(48);
+
+      if (linkedSimulationConfig.timesteps) {
+        setTimesteps(linkedSimulationConfig.timesteps);
+      }
+    }
+  }, [linkedSimulationConfig]);
 
   const handleRun = async () => {
     setIsRunning(true);
@@ -148,7 +168,17 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
 
       {/* Control Panel */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-        <h3 className="text-sm font-bold text-white uppercase tracking-wider">Accuracy Verification Parameters</h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">Accuracy Verification Parameters</h3>
+          {linkedSimulationConfig && (
+            <div className="flex items-center space-x-2 text-[11px] font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-500/30 px-3 py-1 rounded-lg">
+              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+              <span>
+                Linked with Simulation: {linkedSimulationConfig.mesh_variant.replace('_', ' ').toUpperCase()} • {linkedSimulationConfig.timesteps} timesteps ({linkedSimulationConfig.grid_preset} grid)
+              </span>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
           <div>
             <label className="text-xs text-slate-400 font-medium block mb-1">Grid Dimension</label>
