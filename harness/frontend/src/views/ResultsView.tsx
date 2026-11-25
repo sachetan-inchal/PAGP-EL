@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Image as ImageIcon,
   Film,
@@ -10,6 +10,11 @@ import {
   BarChart2,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Play,
+  Pause,
+  RotateCcw,
   ExternalLink,
   FileText
 } from 'lucide-react';
@@ -29,10 +34,28 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
   const [selectedExp, setSelectedExp] = useState<Experiment | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(50); // ms per frame
 
   useEffect(() => {
     loadExperiments();
   }, []);
+
+  // Frame Auto-Play Effect
+  useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    if (isPlaying && selectedExp) {
+      const pngCount = (selectedExp.output_files || []).filter(f => f.startsWith('frames/') && f.endsWith('.png')).length;
+      if (pngCount > 1) {
+        timer = setInterval(() => {
+          setCurrentFrameIndex(prev => (prev + 1 >= pngCount ? 0 : prev + 1));
+        }, playbackSpeed);
+      }
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [isPlaying, selectedExp, playbackSpeed]);
 
   const loadExperiments = async () => {
     try {
@@ -175,55 +198,163 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
             </div>
           </div>
 
-          {/* Frame-by-Frame Scrubber */}
+          {/* Full-Fidelity Frame-by-Frame Scrubber & Video Player */}
           {pngFrames.length > 0 && currentFrameUrl && (
-            <div className="bg-gray-900/60 rounded-xl border border-gray-800 p-4 space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="bg-gray-900/60 rounded-xl border border-gray-800 p-4 space-y-4 shadow-xl">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-gray-800 pb-3">
                 <div className="flex items-center space-x-2">
                   <ImageIcon className="w-4 h-4 text-cyan-400" />
-                  <span className="text-xs font-bold text-gray-300">
-                    High-Res Frame Scrubber ({currentFrameIndex + 1} / {pngFrames.length})
+                  <span className="text-xs font-bold text-gray-200">
+                    High-Res Frame Scrubber & Player ({currentFrameIndex + 1} of {pngFrames.length} captured frames)
                   </span>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <button
-                    disabled={currentFrameIndex === 0}
-                    onClick={() => setCurrentFrameIndex(prev => Math.max(0, prev - 1))}
-                    className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-gray-300"
+
+                <div className="flex items-center space-x-3">
+                  {/* Speed Selector */}
+                  <div className="flex items-center space-x-1 bg-gray-950 px-2 py-1 rounded border border-gray-800 text-[10px] font-mono">
+                    <span className="text-gray-500 mr-1">Speed:</span>
+                    {[
+                      { label: '0.5x', ms: 100 },
+                      { label: '1x', ms: 50 },
+                      { label: '2x', ms: 25 },
+                      { label: '4x', ms: 12 },
+                    ].map(s => (
+                      <button
+                        key={s.label}
+                        type="button"
+                        onClick={() => setPlaybackSpeed(s.ms)}
+                        className={`px-1.5 py-0.5 rounded ${
+                          playbackSpeed === s.ms
+                            ? 'bg-cyan-500/30 text-cyan-300 font-bold'
+                            : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Download current frame */}
+                  <a
+                    href={currentFrameUrl}
+                    download={pngFrames[currentFrameIndex]}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] text-cyan-400 hover:text-cyan-300 flex items-center space-x-1 bg-gray-800 hover:bg-gray-700 px-2.5 py-1 rounded border border-gray-700"
                   >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    disabled={currentFrameIndex === pngFrames.length - 1}
-                    onClick={() => setCurrentFrameIndex(prev => Math.min(pngFrames.length - 1, prev + 1))}
-                    className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 text-gray-300"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
+                    <Download className="w-3 h-3" />
+                    <span>Download Frame</span>
+                  </a>
                 </div>
               </div>
 
-              <div className="bg-[#090d16] p-2 rounded-lg border border-gray-800 flex justify-center">
+              {/* High-Resolution Frame Display Container */}
+              <div className="bg-[#05070d] p-3 rounded-lg border border-gray-800/80 flex justify-center items-center overflow-hidden">
                 <img
                   src={currentFrameUrl}
-                  alt={`Frame ${currentFrameIndex}`}
-                  className="rounded max-h-[300px] object-contain"
+                  alt={`High-res frame ${currentFrameIndex}`}
+                  className="rounded max-h-[480px] w-full object-contain shadow-2xl"
                 />
               </div>
 
-              {/* Slider Scrubber */}
-              <input
-                type="range"
-                min={0}
-                max={pngFrames.length - 1}
-                value={currentFrameIndex}
-                onChange={(e) => setCurrentFrameIndex(parseInt(e.target.value))}
-                className="w-full accent-cyan-400 cursor-pointer"
-              />
-              <div className="flex justify-between text-[11px] font-mono text-gray-500">
-                <span>Start: Frame 0</span>
-                <span>{pngFrames[currentFrameIndex]}</span>
-                <span>End: Frame {pngFrames.length - 1}</span>
+              {/* Playback Controls & Scrubber Slider */}
+              <div className="space-y-2 pt-1">
+                {/* Transport Buttons */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2">
+                    {/* First frame */}
+                    <button
+                      type="button"
+                      disabled={currentFrameIndex === 0}
+                      onClick={() => setCurrentFrameIndex(0)}
+                      title="First frame"
+                      className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300"
+                    >
+                      <ChevronsLeft className="w-4 h-4" />
+                    </button>
+
+                    {/* Previous frame */}
+                    <button
+                      type="button"
+                      disabled={currentFrameIndex === 0}
+                      onClick={() => setCurrentFrameIndex(prev => Math.max(0, prev - 1))}
+                      title="Previous frame"
+                      className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    {/* Play / Pause Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setIsPlaying(prev => !prev)}
+                      title={isPlaying ? 'Pause' : 'Play all frames'}
+                      className={`flex items-center space-x-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all ${
+                        isPlaying
+                          ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
+                          : 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 hover:bg-cyan-500/30'
+                      }`}
+                    >
+                      {isPlaying ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                          <span>Pause</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>Play</span>
+                        </>
+                      )}
+                    </button>
+
+                    {/* Next frame */}
+                    <button
+                      type="button"
+                      disabled={currentFrameIndex === pngFrames.length - 1}
+                      onClick={() => setCurrentFrameIndex(prev => Math.min(pngFrames.length - 1, prev + 1))}
+                      title="Next frame"
+                      className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+
+                    {/* Last frame */}
+                    <button
+                      type="button"
+                      disabled={currentFrameIndex === pngFrames.length - 1}
+                      onClick={() => setCurrentFrameIndex(pngFrames.length - 1)}
+                      title="Last frame"
+                      className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 text-gray-300"
+                    >
+                      <ChevronsRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Frame Progress Indicator */}
+                  <div className="text-[11px] font-mono text-cyan-400 font-bold bg-gray-950 px-2.5 py-1 rounded border border-gray-800">
+                    Frame {currentFrameIndex + 1} / {pngFrames.length} ({Math.round(((currentFrameIndex + 1) / pngFrames.length) * 100)}%)
+                  </div>
+                </div>
+
+                {/* Scrubber Range Slider (100% of frames accessible) */}
+                <input
+                  type="range"
+                  min={0}
+                  max={pngFrames.length - 1}
+                  value={currentFrameIndex}
+                  onChange={(e) => {
+                    setIsPlaying(false);
+                    setCurrentFrameIndex(parseInt(e.target.value));
+                  }}
+                  className="w-full accent-cyan-400 cursor-pointer h-2 bg-gray-800 rounded-lg"
+                />
+
+                <div className="flex justify-between text-[10px] font-mono text-gray-500 pt-0.5">
+                  <span>Start (t = 0)</span>
+                  <span className="text-gray-400">{pngFrames[currentFrameIndex]}</span>
+                  <span>End ({pngFrames.length} frames)</span>
+                </div>
               </div>
             </div>
           )}

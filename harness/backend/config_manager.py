@@ -81,13 +81,11 @@ class SimulationParams(BaseModel):
     timesteps: int = Field(
         default=1000,
         ge=50,
-        le=50000,
-        description="Total simulation time steps to execute"
+        description="Total simulation time steps to execute (no upper limit)"
     )
     dt: int = Field(
         default=10,
         ge=1,
-        le=100,
         description="Rotation and revoxelization interval in time steps"
     )
     device_id: int = Field(
@@ -105,10 +103,9 @@ class SimulationParams(BaseModel):
         description="Render and export visualization frames"
     )
     export_video_s: float = Field(
-        default=1.0,
+        default=5.0,
         ge=0.1,
-        le=60.0,
-        description="Export sampling scale (1.0 = ~60 frames distributed across total steps)"
+        description="Export sampling scale in seconds (no upper limit, higher values capture more frames at 60 fps)"
     )
 
     @model_validator(mode="after")

@@ -73,24 +73,26 @@ def collect_experiment_results(exp_id: str, stdout_text: str, build_time_s: floa
             exported_frame_files.append(dest)
             output_files.append(rel_name)
 
-    # 4. Generate optimized animated GIF if frames exist
+    # 4. Generate high-fidelity animated GIF capturing all frames
     if exported_frame_files:
         try:
             gif_frames = []
-            # Sample every 1st or 2nd frame depending on count
-            step = 2 if len(exported_frame_files) > 40 else 1
-            for pf in exported_frame_files[::step]:
+            # Capture 100% of all exported frames sequentially without dropping any data
+            for pf in exported_frame_files:
                 img = Image.open(pf)
-                img_small = img.resize((720, 405), Image.Resampling.LANCZOS)
-                gif_frames.append(img_small)
+                # Keep high-resolution frame data (960x540 high-def display)
+                img_resized = img.resize((960, 540), Image.Resampling.LANCZOS)
+                gif_frames.append(img_resized)
 
             if gif_frames:
                 gif_path = exp_results_dir / "animation.gif"
+                # Set duration per frame (approx 30-50ms for smooth 20-30 fps playback)
+                frame_duration = max(20, min(100, int(1000.0 / max(len(gif_frames) / 3.0, 15.0))))
                 gif_frames[0].save(
                     gif_path,
                     save_all=True,
                     append_images=gif_frames[1:],
-                    duration=50,
+                    duration=frame_duration,
                     loop=0
                 )
                 output_files.append("animation.gif")

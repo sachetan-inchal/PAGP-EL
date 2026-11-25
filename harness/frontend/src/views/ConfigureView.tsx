@@ -121,17 +121,17 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
   const isVramSafe = activeVram <= 4000;
   const isValid = isTauStable && isMachAcceptable && isVramSafe && velocity >= 0.01 && timesteps >= 50;
 
-  // Handler when user changes duration in seconds (1.0s physical time = 1000 steps)
+  // Handler when user changes duration in seconds (1.0s physical time = 1000 steps, NO UPPER LIMIT)
   const handleDurationSecondsChange = (seconds: number) => {
-    const sec = Math.max(0.05, Math.min(10.0, seconds));
+    const sec = Math.max(0.01, seconds);
     setDurationSeconds(sec);
-    const steps = Math.max(50, Math.round(sec * 1000));
+    const steps = Math.max(10, Math.round(sec * 1000));
     setTimesteps(steps);
   };
 
-  // Handler when user changes discrete timesteps
+  // Handler when user changes discrete timesteps (NO UPPER LIMIT)
   const handleTimestepsChange = (steps: number) => {
-    const s = Math.max(50, Math.min(50000, steps));
+    const s = Math.max(10, steps);
     setTimesteps(s);
     setDurationSeconds(Number((s / 1000.0).toFixed(3)));
   };
@@ -462,85 +462,130 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
               </select>
             </div>
 
-            {/* Simulation Duration in Seconds (Slider + Box) */}
-            <div className="space-y-2 bg-gray-950/70 p-3 rounded-lg border border-gray-800">
+            {/* Simulation Duration & Timesteps (Direct Input - No Limit, No Sliders) */}
+            <div className="space-y-3 bg-gray-950/70 p-4 rounded-lg border border-gray-800">
               <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-300 font-semibold flex items-center">
+                <span className="text-gray-200 font-bold flex items-center">
                   <Clock className="w-3.5 h-3.5 mr-1 text-cyan-400" />
-                  Simulation Duration (Seconds)
+                  Simulation Duration (No Time Limit)
                 </span>
-                <div className="flex items-center space-x-1">
-                  <input
-                    type="number"
-                    min="0.05"
-                    max="10.00"
-                    step="0.05"
-                    value={durationSeconds}
-                    onChange={(e) => handleDurationSecondsChange(parseFloat(e.target.value) || 0.1)}
-                    className="w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-cyan-400 font-mono font-bold text-right focus:outline-none focus:border-cyan-500"
-                  />
-                  <span className="text-xs text-gray-400 font-mono">sec</span>
+                <span className="text-[10px] text-emerald-400 font-mono font-semibold bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 rounded">
+                  Uncapped Duration
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-gray-400 mb-1 block">Physical Seconds</label>
+                  <div className="flex items-center space-x-1.5">
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.5"
+                      value={durationSeconds}
+                      onChange={(e) => handleDurationSecondsChange(parseFloat(e.target.value) || 0.1)}
+                      className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
+                      placeholder="e.g. 10.0"
+                    />
+                    <span className="text-xs text-gray-400 font-mono">sec</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-gray-400 mb-1 block">LBM Timesteps</label>
+                  <div className="flex items-center space-x-1.5">
+                    <input
+                      type="number"
+                      min="50"
+                      step="500"
+                      value={timesteps}
+                      onChange={(e) => handleTimestepsChange(parseInt(e.target.value) || 50)}
+                      className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
+                      placeholder="e.g. 5000"
+                    />
+                    <span className="text-xs text-gray-400 font-mono">steps</span>
+                  </div>
                 </div>
               </div>
 
-              {/* Slider for Seconds */}
-              <input
-                type="range"
-                min="0.05"
-                max="5.00"
-                step="0.05"
-                value={durationSeconds}
-                onChange={(e) => handleDurationSecondsChange(parseFloat(e.target.value))}
-                className="w-full accent-cyan-400 cursor-pointer"
-              />
-
-              <div className="flex justify-between items-center text-[11px] font-mono text-gray-500 pt-0.5">
-                <span>0.05s (Fast test)</span>
-                <span className="text-cyan-400/90 font-semibold">{timesteps} LBM Steps</span>
-                <span>5.00s (Extended)</span>
+              {/* Quick Duration Presets */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[
+                  { label: '0.5s (500 steps)', sec: 0.5 },
+                  { label: '1s (1k)', sec: 1.0 },
+                  { label: '3s (3k)', sec: 3.0 },
+                  { label: '5s (5k)', sec: 5.0 },
+                  { label: '10s (10k)', sec: 10.0 },
+                  { label: '30s (30k)', sec: 30.0 },
+                  { label: '60s (60k)', sec: 60.0 },
+                ].map((p) => (
+                  <button
+                    key={p.sec}
+                    type="button"
+                    onClick={() => handleDurationSecondsChange(p.sec)}
+                    className={`px-2 py-1 rounded text-[10px] font-mono transition-all ${
+                      Math.abs(durationSeconds - p.sec) < 0.05
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                        : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-800'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
 
               {/* Estimated GPU compute duration indicator */}
-              <div className="mt-1 pt-1.5 border-t border-gray-800/80 flex items-center justify-between text-[11px]">
+              <div className="pt-2 border-t border-gray-800/80 flex items-center justify-between text-[11px]">
                 <span className="text-gray-400">Est. GPU Run Time:</span>
                 <span className="text-emerald-400 font-mono font-bold">
-                  ~{estGpuSeconds < 0.05 ? '< 0.05' : estGpuSeconds.toFixed(2)}s on RTX 3050
+                  ~{estGpuSeconds < 0.05 ? '< 0.05' : estGpuSeconds.toFixed(2)}s on GPU
                 </span>
               </div>
             </div>
 
-            {/* Animation / Video Length (export_video_s Slider + Box) */}
-            <div className="space-y-2 bg-gray-950/70 p-3 rounded-lg border border-gray-800">
+            {/* Animation / Video Export Sampling (Direct Input - No Limit) */}
+            <div className="space-y-3 bg-gray-950/70 p-4 rounded-lg border border-gray-800">
               <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-300 font-medium">Rendered Animation Length</span>
-                <div className="flex items-center space-x-1">
+                <span className="text-gray-200 font-medium">Rendered Video Sampling Scale</span>
+                <div className="flex items-center space-x-1.5">
                   <input
                     type="number"
                     min="0.5"
-                    max="10.0"
                     step="0.5"
                     value={exportVideoSeconds}
                     onChange={(e) => setExportVideoSeconds(parseFloat(e.target.value) || 1.0)}
-                    className="w-16 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-purple-400 font-mono font-bold text-right focus:outline-none focus:border-cyan-500"
+                    className="w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-purple-400 font-mono font-bold text-right focus:outline-none focus:border-cyan-500"
                   />
                   <span className="text-xs text-gray-400 font-mono">sec</span>
                 </div>
               </div>
 
-              <input
-                type="range"
-                min="0.5"
-                max="5.0"
-                step="0.5"
-                value={exportVideoSeconds}
-                onChange={(e) => setExportVideoSeconds(parseFloat(e.target.value))}
-                className="w-full accent-purple-400 cursor-pointer"
-              />
-              <div className="flex justify-between text-[10px] font-mono text-gray-500">
-                <span>0.5s (Rapid loop)</span>
-                <span>{exportVideoSeconds.toFixed(1)}s GIF Duration</span>
-                <span>5.0s (Slow-mo)</span>
+              {/* Quick Animation Scale Presets */}
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: '1s (60 frames)', val: 1.0 },
+                  { label: '2s (120 frames)', val: 2.0 },
+                  { label: '5s (300 frames)', val: 5.0 },
+                  { label: '10s (600 frames)', val: 10.0 },
+                  { label: '20s (1200 frames)', val: 20.0 },
+                ].map((p) => (
+                  <button
+                    key={p.val}
+                    type="button"
+                    onClick={() => setExportVideoSeconds(p.val)}
+                    className={`px-2 py-1 rounded text-[10px] font-mono transition-all ${
+                      Math.abs(exportVideoSeconds - p.val) < 0.1
+                        ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50'
+                        : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-800'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
+              <p className="text-[10px] text-gray-500 font-mono">
+                Higher sampling seconds capture more high-res frames evenly distributed across the entire simulation run (60 fps scale).
+              </p>
             </div>
 
             {/* Steps per rotation dt */}
