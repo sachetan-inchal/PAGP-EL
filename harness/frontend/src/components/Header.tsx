@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cpu, Activity, Cpu as CpuIcon, Sliders, Database, CheckCircle2, ShieldCheck, Zap } from 'lucide-react';
+import { Cpu, Activity, Sliders, Database, CheckCircle2, Zap, Wind, ShieldCheck } from 'lucide-react';
 import { OpenCLDevice } from '../types';
 
 interface HeaderProps {
@@ -30,20 +30,26 @@ export const Header: React.FC<HeaderProps> = ({
       status: null
     },
     {
+      id: 'simulation',
+      label: '🌊 Fluid Simulation',
+      icon: Wind,
+      status: null
+    },
+    {
       id: 'metric1',
-      label: 'Metric 1: Bottleneck Detection',
+      label: 'Metric 1: Bottleneck',
       icon: Zap,
       status: metricStatuses.metric1_bottleneck
     },
     {
       id: 'metric2',
-      label: 'Metric 2: Work-Group Tuning',
+      label: 'Metric 2: Work-Group',
       icon: Sliders,
       status: metricStatuses.metric2_workgroup
     },
     {
       id: 'metric3',
-      label: 'Metric 3: Memory & Precision',
+      label: 'Metric 3: Memory Advisor',
       icon: Database,
       status: metricStatuses.metric3_memory
     },
