@@ -21,24 +21,39 @@ import {
   Legend,
   ReferenceLine
 } from 'recharts';
-import { WorkGroupResult } from '../types';
+import { WorkGroupResult, SimulationParams } from '../types';
 import { runMetric2WorkGroup, getAutoTuneExportCSVUrl } from '../api';
 
 interface WorkGroupViewProps {
   initialResult: WorkGroupResult | null;
   onResultUpdated: (result: WorkGroupResult) => void;
+  linkedSimulationConfig?: SimulationParams | null;
 }
 
 export const WorkGroupView: React.FC<WorkGroupViewProps> = ({
   initialResult,
-  onResultUpdated
+  onResultUpdated,
+  linkedSimulationConfig
 }) => {
-  const [gridSize, setGridSize] = useState<number>(48);
+  const defaultGrid = linkedSimulationConfig?.grid_preset === 'medium' ? 64
+    : linkedSimulationConfig?.grid_preset === 'large' ? 64
+    : 48;
+
+  const [gridSize, setGridSize] = useState<number>(defaultGrid);
   const [warmupRuns, setWarmupRuns] = useState<number>(3);
   const [measuredRuns, setMeasuredRuns] = useState<number>(5);
   const [stepsPerRun, setStepsPerRun] = useState<number>(15);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Auto-sync when linkedSimulationConfig changes
+  React.useEffect(() => {
+    if (linkedSimulationConfig) {
+      if (linkedSimulationConfig.grid_preset === 'medium') setGridSize(64);
+      else if (linkedSimulationConfig.grid_preset === 'large') setGridSize(64);
+      else setGridSize(48);
+    }
+  }, [linkedSimulationConfig]);
 
   const handleRun = async () => {
     setIsRunning(true);
@@ -132,7 +147,17 @@ export const WorkGroupView: React.FC<WorkGroupViewProps> = ({
 
       {/* Control Panel */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-        <h3 className="text-sm font-bold text-white uppercase tracking-wider">Tuning Sweep Parameters</h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">Tuning Sweep Parameters</h3>
+          {linkedSimulationConfig && (
+            <div className="flex items-center space-x-2 text-[11px] font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-500/30 px-3 py-1 rounded-lg">
+              <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+              <span>
+                Linked with Simulation: {linkedSimulationConfig.mesh_variant.replace('_', ' ').toUpperCase()} • ({linkedSimulationConfig.grid_preset} grid)
+              </span>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="text-xs text-slate-400 font-medium block mb-1">Grid Dimension</label>
@@ -254,10 +279,22 @@ export const WorkGroupView: React.FC<WorkGroupViewProps> = ({
 
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 15, right: 20, left: 0, bottom: 20 }}>
+                <BarChart data={chartData} margin={{ top: 15, right: 30, left: 20, bottom: 35 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} unit=" ms" />
+                  <XAxis
+                    dataKey="name"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    label={{ value: 'Work-Group Size (Threads per Group)', position: 'insideBottom', offset: -15, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    unit=" ms"
+                    label={{ value: 'Average Kernel Time (ms)', angle: -90, position: 'insideLeft', offset: -5, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
                     itemStyle={{ color: '#e2e8f0' }}

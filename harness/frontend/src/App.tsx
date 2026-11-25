@@ -28,7 +28,20 @@ export function App() {
 
   // Simulation Lab state
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const [simConfig, setSimConfig] = useState<SimulationParams | null>(null);
+  const [simConfig, setSimConfig] = useState<SimulationParams>({
+    name: 'Fan Aerodynamics Benchmark',
+    mesh_variant: 'radial_blower',
+    velocity: 0.10,
+    reynolds_number: 100000,
+    grid_preset: 'small',
+    vram_mb: 80,
+    timesteps: 300,
+    dt: 10,
+    device_id: 0,
+    headless: true,
+    export_frames: true,
+    export_video_s: 0.3
+  });
   const [simSubTab, setSimSubTab] = useState<'configure' | 'execution' | 'results' | 'history'>('configure');
   const [activeExpId, setActiveExpId] = useState<string | null>(null);
   const [selectedExpIdForResults, setSelectedExpIdForResults] = useState<string | null>(null);
@@ -215,6 +228,7 @@ export function App() {
               setBottleneckResult(res);
               loadOverview();
             }}
+            linkedSimulationConfig={simConfig}
           />
         )}
 
@@ -226,6 +240,7 @@ export function App() {
               setWorkGroupResult(res);
               loadOverview();
             }}
+            linkedSimulationConfig={simConfig}
           />
         )}
 
@@ -237,6 +252,7 @@ export function App() {
               setMemoryResult(res);
               loadOverview();
             }}
+            linkedSimulationConfig={simConfig}
           />
         )}
 

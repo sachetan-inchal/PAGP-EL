@@ -22,23 +22,49 @@ import {
   Legend,
   ReferenceLine
 } from 'recharts';
-import { MemoryAdvisorResult } from '../types';
+import { MemoryAdvisorResult, SimulationParams } from '../types';
 import { runMetric3MemoryAdvisor, getAutoTuneExportCSVUrl } from '../api';
 
 interface MemoryAdvisorViewProps {
   initialResult: MemoryAdvisorResult | null;
   onResultUpdated: (result: MemoryAdvisorResult) => void;
+  linkedSimulationConfig?: SimulationParams | null;
 }
 
 export const MemoryAdvisorView: React.FC<MemoryAdvisorViewProps> = ({
   initialResult,
-  onResultUpdated
+  onResultUpdated,
+  linkedSimulationConfig
 }) => {
-  const [nx, setNx] = useState<number>(128);
-  const [ny, setNy] = useState<number>(128);
-  const [nz, setNz] = useState<number>(128);
+  // Map simulation grid preset to concrete dimensions: small(166,166,55), medium(218,218,73), large(286,286,95)
+  const defaultNx = linkedSimulationConfig?.grid_preset === 'medium' ? 218
+    : linkedSimulationConfig?.grid_preset === 'large' ? 286
+    : 166;
+  const defaultNy = linkedSimulationConfig?.grid_preset === 'medium' ? 218
+    : linkedSimulationConfig?.grid_preset === 'large' ? 286
+    : 166;
+  const defaultNz = linkedSimulationConfig?.grid_preset === 'medium' ? 73
+    : linkedSimulationConfig?.grid_preset === 'large' ? 95
+    : 55;
+
+  const [nx, setNx] = useState<number>(defaultNx);
+  const [ny, setNy] = useState<number>(defaultNy);
+  const [nz, setNz] = useState<number>(defaultNz);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Auto-sync when linkedSimulationConfig changes
+  React.useEffect(() => {
+    if (linkedSimulationConfig) {
+      if (linkedSimulationConfig.grid_preset === 'medium') {
+        setNx(218); setNy(218); setNz(73);
+      } else if (linkedSimulationConfig.grid_preset === 'large') {
+        setNx(286); setNy(286); setNz(95);
+      } else {
+        setNx(166); setNy(166); setNz(55);
+      }
+    }
+  }, [linkedSimulationConfig]);
 
   const handleEstimate = async () => {
     setIsRunning(true);
@@ -138,6 +164,14 @@ export const MemoryAdvisorView: React.FC<MemoryAdvisorViewProps> = ({
 
       {/* Control Panel: Grid Dimensions & Presets */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+        {linkedSimulationConfig && (
+          <div className="flex items-center space-x-2 text-[11px] font-mono bg-cyan-950/60 text-cyan-300 border border-cyan-500/30 px-3 py-1.5 rounded-lg">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+            <span>
+              Linked with Simulation: {linkedSimulationConfig.mesh_variant.replace('_', ' ').toUpperCase()} • Grid Preset: {linkedSimulationConfig.grid_preset.toUpperCase()} ({nx} × {ny} × {nz})
+            </span>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-white uppercase tracking-wider">Simulation Grid Dimension Input</h3>
           <div className="flex items-center space-x-2 text-xs">
@@ -291,10 +325,22 @@ export const MemoryAdvisorView: React.FC<MemoryAdvisorViewProps> = ({
 
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 15, right: 20, left: 0, bottom: 20 }}>
+                <BarChart data={chartData} margin={{ top: 15, right: 30, left: 20, bottom: 35 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} unit=" MB" />
+                  <XAxis
+                    dataKey="name"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    label={{ value: 'Precision Storage Format', position: 'insideBottom', offset: -15, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    unit=" MB"
+                    label={{ value: 'Estimated GPU VRAM (MB)', angle: -90, position: 'insideLeft', offset: -5, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
                     itemStyle={{ color: '#e2e8f0' }}

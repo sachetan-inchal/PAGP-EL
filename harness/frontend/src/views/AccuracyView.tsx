@@ -365,10 +365,22 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
 
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 15, right: 20, left: 0, bottom: 20 }}>
+                <BarChart data={chartData} margin={{ top: 15, right: 30, left: 20, bottom: 35 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={11} tickLine={false} unit=" MLUPS" />
+                  <XAxis
+                    dataKey="name"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    label={{ value: 'Floating-Point Precision Mode', position: 'insideBottom', offset: -15, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
+                  <YAxis
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    tickLine={false}
+                    unit=" MLUPS"
+                    label={{ value: 'Throughput (Million Lattice Site Updates/s)', angle: -90, position: 'insideLeft', offset: -5, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
+                  />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
                     itemStyle={{ color: '#e2e8f0' }}
@@ -538,11 +550,11 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
                     </span>
                   </div>
 
-                  <div className="h-60 w-full">
+                  <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart
                         data={initialResult.amdahls_law.scaling_curve}
-                        margin={{ top: 10, right: 30, left: 0, bottom: 20 }}
+                        margin={{ top: 15, right: 30, left: 20, bottom: 35 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                         <XAxis
@@ -550,11 +562,13 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
                           stroke="#94a3b8"
                           fontSize={11}
                           unit=" units"
+                          label={{ value: 'Number of Parallel Execution Units (N Compute Units / Cores)', position: 'insideBottom', offset: -15, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
                         />
                         <YAxis
                           stroke="#94a3b8"
                           fontSize={11}
                           unit="x"
+                          label={{ value: 'Speedup Factor S(N)', angle: -90, position: 'insideLeft', offset: -5, fill: '#94a3b8', fontSize: 12, fontWeight: 600 }}
                         />
                         <Tooltip
                           contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
