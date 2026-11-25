@@ -25,9 +25,12 @@ if %errorlevel% neq 0 (
 
 :: 2. Check and install Python dependencies
 echo [1/3] Verifying Python backend dependencies...
-python -m pip install -q -r "%~dp0harness\backend\requirements.txt"
+python -c "import fastapi, uvicorn, pydantic" >nul 2>&1
 if %errorlevel% neq 0 (
-    echo [WARNING] Could not check/install dependencies automatically. Continuing with existing packages...
+    echo [INFO] Installing required dependencies...
+    python -m pip install -q -r "%~dp0harness\backend\requirements.txt"
+) else (
+    echo [INFO] Python dependencies verified.
 )
 
 :: 3. Check if frontend production bundle exists
@@ -57,7 +60,7 @@ echo ===========================================================================
 echo.
 
 :: Automatically open browser after 2 seconds
-start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:8000"
+start "" cmd /c "ping -n 3 127.0.0.1 >nul & start http://localhost:8000"
 
 :: Start Uvicorn ASGI server with harness/backend as app directory
 python -m uvicorn main:app --app-dir "%~dp0harness\backend" --host 127.0.0.1 --port 8000
