@@ -4,8 +4,8 @@ setlocal enabledelayedexpansion
 title AutoTune-FX: Automated GPU Performance Optimization System
 
 echo ===============================================================================
-echo   AutoTune-FX: Automated GPU Performance Optimization & Analysis System
-echo   Parallel & GPU Programming (PAGP) Capstone Project
+echo   AutoTune-FX: Automated GPU Performance Optimization ^& Analysis System
+echo   Parallel ^& GPU Programming (PAGP) Capstone Project
 echo ===============================================================================
 echo.
 
