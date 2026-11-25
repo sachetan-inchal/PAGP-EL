@@ -114,9 +114,9 @@ class MemoryAdvisorRequest(BaseModel):
     nz: int = Field(default=128, ge=16, le=1024)
 
 class AccuracyRequest(BaseModel):
-    grid_size: int = Field(default=48, ge=16, le=128)
-    timesteps: int = Field(default=25, ge=5, le=100)
-    tolerance_pct: float = Field(default=0.50, ge=0.01, le=10.0)
+    grid_size: int = Field(default=48, ge=16, le=256)
+    timesteps: int = Field(default=25, ge=1, le=10000)
+    tolerance_pct: float = Field(default=0.50, ge=0.01, le=100.0)
 
 @app.get("/api/autotune/system-info")
 def get_autotune_system_info():

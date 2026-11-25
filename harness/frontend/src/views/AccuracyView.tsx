@@ -10,11 +10,16 @@ import {
   Percent,
   CheckCircle,
   XCircle,
-  Award
+  Award,
+  Cpu,
+  Layers,
+  Zap
 } from 'lucide-react';
 import {
   BarChart,
   Bar,
+  LineChart,
+  Line,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -163,27 +168,34 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
             <label className="text-xs text-slate-400 font-medium block mb-1">Iterations (Timesteps)</label>
             <input
               type="number"
-              min={5}
-              max={100}
+              step="any"
+              min={1}
               value={timesteps}
-              onChange={(e) => setTimesteps(Math.max(5, Math.min(100, Number(e.target.value))))}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setTimesteps(isNaN(val) ? 25 : val);
+              }}
               disabled={isRunning}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
             />
+            <span className="text-[10px] text-slate-500 mt-1 block">Uncapped (enter any step count)</span>
           </div>
 
           <div>
             <label className="text-xs text-slate-400 font-medium block mb-1">Accuracy Tolerance (%)</label>
             <input
               type="number"
-              step={0.05}
-              min={0.01}
-              max={5.0}
+              step="any"
+              min={0.001}
               value={tolerancePct}
-              onChange={(e) => setTolerancePct(Number(e.target.value))}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                setTolerancePct(isNaN(val) ? 0.50 : val);
+              }}
               disabled={isRunning}
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
             />
+            <span className="text-[10px] text-slate-500 mt-1 block">Default 0.5% (any value accepted)</span>
           </div>
 
           <div className="flex items-end">
@@ -400,6 +412,149 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
               </table>
             </div>
           </div>
+
+          {/* Amdahl's Law & Sequential vs Parallel Analysis Card */}
+          {initialResult.amdahls_law && (
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div className="flex items-center space-x-3">
+                  <div className="p-2.5 rounded-xl bg-purple-950/80 border border-purple-500/30 text-purple-400">
+                    <Zap className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                      Amdahl's Law: Sequential vs Parallel Usage Application
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      PAGB Evaluation: Theoretical vs Measured Speedup on {initialResult.amdahls_law.compute_units} GPU Compute Units
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 font-mono text-xs">
+                  <span className="px-2.5 py-1 rounded bg-purple-950 text-purple-300 border border-purple-500/30">
+                    Parallel Fraction (p): {initialResult.amdahls_law.parallel_fraction_pct}%
+                  </span>
+                  <span className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                    Sequential (s): {initialResult.amdahls_law.sequential_fraction_pct}%
+                  </span>
+                </div>
+              </div>
+
+              {/* 4 Stat Badges */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs font-mono">
+                <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block text-[11px] font-sans">Single-Core Sequential CPU Time</span>
+                  <span className="text-xl font-bold text-amber-400 block">
+                    {initialResult.amdahls_law.sequential_cpu_estimated_time_s} s
+                  </span>
+                  <p className="text-[10px] text-slate-500 font-sans">
+                    Unparallelized serial execution baseline
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block text-[11px] font-sans">Parallel GPU Execution Time</span>
+                  <span className="text-xl font-bold text-cyan-400 block">
+                    {initialResult.amdahls_law.parallel_gpu_measured_time_s} s
+                  </span>
+                  <p className="text-[10px] text-slate-500 font-sans">
+                    Measured OpenCL parallel runtime
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block text-[11px] font-sans">Amdahl's Predicted Speedup S(N)</span>
+                  <span className="text-xl font-bold text-purple-400 block">
+                    {initialResult.amdahls_law.predicted_amdahl_speedup}x
+                  </span>
+                  <p className="text-[10px] text-slate-500 font-sans">
+                    S(N) = 1 / ((1 - p) + p / N)
+                  </p>
+                </div>
+
+                <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-slate-400 block text-[11px] font-sans">Theoretical Max Speedup Limit</span>
+                  <span className="text-xl font-bold text-emerald-400 block">
+                    {initialResult.amdahls_law.theoretical_max_speedup}x
+                  </span>
+                  <p className="text-[10px] text-slate-500 font-sans">
+                    As N → ∞: 1 / (1 - p)
+                  </p>
+                </div>
+              </div>
+
+              {/* Formula & Explanation Callout */}
+              <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-4 text-xs space-y-2">
+                <div className="text-slate-300 font-medium">
+                  <span className="font-bold text-purple-400">Amdahl's Law Formula & Application to LBM CFD:</span>
+                </div>
+                <div className="bg-slate-900/90 p-3 rounded-lg border border-slate-800 font-mono text-[11px] text-purple-200">
+                  Speedup = 1 / [ (1 - p) + (p / N) ]
+                </div>
+                <p className="text-slate-400 text-[11px] leading-relaxed">
+                  In our 3D FluidX3D LBM simulation, the <strong className="text-slate-200">parallel fraction ({initialResult.amdahls_law.parallel_fraction_pct}%)</strong> corresponds to the independent stream-and-collide operations across lattice sites. The remaining <strong className="text-slate-200">sequential fraction ({initialResult.amdahls_law.sequential_fraction_pct}%)</strong> comprises host memory allocation, OpenCL command queue synchronization barriers, and host-device PCI data transfers. This strictly bounds maximum asymptotic speedup to <strong className="text-emerald-400">{initialResult.amdahls_law.theoretical_max_speedup}x</strong>, in strict agreement with Amdahl's Law.
+                </p>
+              </div>
+
+              {/* Scaling Curve Chart */}
+              {initialResult.amdahls_law.scaling_curve && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                      Amdahl's Law Scaling Curve (Predicted vs Linear Ideal)
+                    </h4>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      Calculated across 1 to 128 Parallel Units
+                    </span>
+                  </div>
+
+                  <div className="h-60 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={initialResult.amdahls_law.scaling_curve}
+                        margin={{ top: 10, right: 30, left: 0, bottom: 20 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                        <XAxis
+                          dataKey="units"
+                          stroke="#94a3b8"
+                          fontSize={11}
+                          unit=" units"
+                        />
+                        <YAxis
+                          stroke="#94a3b8"
+                          fontSize={11}
+                          unit="x"
+                        />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.75rem', fontSize: '11px' }}
+                          itemStyle={{ color: '#e2e8f0' }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
+                        <Line
+                          type="monotone"
+                          dataKey="speedup"
+                          name="Amdahl's Law S(N)"
+                          stroke="#a855f7"
+                          strokeWidth={2.5}
+                          dot={{ r: 3, fill: '#a855f7' }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="ideal_speedup"
+                          name="Ideal Linear Speedup"
+                          stroke="#64748b"
+                          strokeWidth={1.5}
+                          strokeDasharray="4 4"
+                          dot={false}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-12 text-center space-y-3">

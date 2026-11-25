@@ -219,6 +219,23 @@ export interface MemoryAdvisorResult {
   run_id?: string;
 }
 
+export interface AmdahlsLawAnalysis {
+  parallel_fraction_pct: number;
+  sequential_fraction_pct: number;
+  compute_units: number;
+  theoretical_max_speedup: number;
+  predicted_amdahl_speedup: number;
+  measured_gpu_vs_sequential_speedup: number;
+  sequential_cpu_estimated_time_s: number;
+  parallel_gpu_measured_time_s: number;
+  scaling_curve: Array<{
+    units: number;
+    speedup: number;
+    efficiency_pct: number;
+    ideal_speedup: number;
+  }>;
+}
+
 export interface AccuracyResult {
   device_name: string;
   grid_size: string;
@@ -240,6 +257,7 @@ export interface AccuracyResult {
     mae: number;
     relative_error_pct: number;
   };
+  amdahls_law?: AmdahlsLawAnalysis;
   run_id?: string;
 }
 
