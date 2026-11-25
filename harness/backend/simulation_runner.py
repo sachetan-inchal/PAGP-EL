@@ -145,7 +145,8 @@ class SimulationRunner:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
                     stdin=asyncio.subprocess.PIPE,
-                    cwd=str(PROJECT_ROOT)
+                    cwd=str(PROJECT_ROOT),
+                    limit=10 * 1024 * 1024  # 10MB buffer limit to prevent 'Separator is not found, and chunk exceed the limit'
                 )
 
                 # Send a newline to satisfy any wait() call
@@ -159,7 +160,11 @@ class SimulationRunner:
 
                 stdout_lines = []
                 while True:
-                    line = await proc.stdout.readline()
+                    try:
+                        line = await proc.stdout.readline()
+                    except ValueError:
+                        # Fallback if a chunk exceeds limit or lacks newline
+                        line = await proc.stdout.read(65536)
                     if not line:
                         break
                     decoded = line.decode("utf-8", errors="replace").rstrip()
