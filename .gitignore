@@ -1,5 +1,77 @@
+# ===============================================================================
+# FluidX3D Engine & C++ Build Artifacts
+# ===============================================================================
 bin/
 temp/
-stl/
 .vs/
-FluidX3D.vcxproj.user
+x64/
+Release/
+Debug/
+*.vcxproj.user
+*.suo
+*.user
+*.pdb
+*.ilk
+*.obj
+*.exe
+
+# STL geometries directory (original project rule)
+stl/
+
+# ===============================================================================
+# Python Backend Artifacts
+# ===============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+*.pyo
+.pytest_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Local SQLite databases
+harness/backend/experiments.db
+*.db
+*.sqlite3
+
+# ===============================================================================
+# Test Harness Simulation Run Outputs & Generated Configs
+# ===============================================================================
+# Ignore generated simulation results (PNG frames, GIFs, CSVs, JSONs)
+harness/results/*
+!harness/results/.gitkeep
+
+# Ignore transient experiment config files
+harness/experiments/*.cfg
+!harness/experiments/.gitkeep
+
+# Temporary test / scratch files
+test_*.cfg
+test_*.py
+
+# ===============================================================================
+# Node.js & React Frontend
+# ===============================================================================
+node_modules/
+harness/frontend/node_modules/
+harness/frontend/dist/
+harness/frontend/dist-ssr/
+harness/frontend/.tmp/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ===============================================================================
+# OS & Editor Files
+# ===============================================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+.vscode/*
+!.vscode/extensions.json

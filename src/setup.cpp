@@ -1,4 +1,8 @@
 #include "setup.hpp"
+#include "graphics.hpp"
+#include <fstream>
+#include <iomanip>
+#include <filesystem>
 
 
 
@@ -516,34 +520,190 @@ void main_setup() { // benchmark; required extensions in defines.hpp: BENCHMARK,
 
 
 
+inline string extract_config_path(vector<string>& args) {
+	string config_path = "";
+	for(size_t i = 0; i < args.size(); ) {
+		if(args[i] == "--config" || args[i] == "-c") {
+			if(i + 1 < args.size()) {
+				config_path = args[i + 1];
+				args.erase(args.begin() + i, args.begin() + i + 2);
+			} else {
+				args.erase(args.begin() + i);
+			}
+		} else if(args[i].rfind("--config=", 0) == 0) {
+			config_path = args[i].substr(9);
+			args.erase(args.begin() + i);
+		} else {
+			i++;
+		}
+	}
+	return config_path;
+}
+
 void main_setup() { // radial fan; required extensions in defines.hpp: FP16S, MOVING_BOUNDARIES, SUBGRID, INTERACTIVE_GRAPHICS or GRAPHICS
+	Clock clock_total;
+
+	// Extract config path if passed via CLI arguments (--config <file> or -c <file>)
+	string config_file = extract_config_path(main_arguments);
+	if(config_file.empty()) {
+		if(std::filesystem::exists(get_exe_path() + "experiment_config.cfg")) {
+			config_file = get_exe_path() + "experiment_config.cfg";
+		} else if(std::filesystem::exists("experiment_config.cfg")) {
+			config_file = "experiment_config.cfg";
+		}
+	}
+
+	// Default parameters (identical to original FluidX3D fan setup)
+	uint vram_mb = 181u;
+	float lbm_Re = 100000.0f;
+	float lbm_u = 0.1f;
+	ulong lbm_T = 48000ull;
+	ulong lbm_dt = 10ull;
+	string stl_file = get_exe_path() + "../stl/FAN_Solid_Bottom.stl";
+	bool headless = false;
+	bool export_frames = true;
+	float export_video_s = 30.0f;
+
+	if(!config_file.empty() && std::filesystem::exists(config_file)) {
+		print_info("Loading test harness configuration from: " + config_file);
+		Configuration_File cfg(config_file);
+		vram_mb        = cfg.value<uint>("vram_mb", vram_mb);
+		lbm_Re         = cfg.value<float>("Re", lbm_Re);
+		lbm_u          = cfg.value<float>("velocity", lbm_u);
+		lbm_T          = cfg.value<ulong>("timesteps", lbm_T);
+		lbm_dt         = cfg.value<ulong>("dt", lbm_dt);
+		stl_file       = cfg.value<string>("mesh_path", stl_file);
+		headless       = cfg.value<bool>("headless", headless);
+		export_frames  = cfg.value<bool>("export_frames", export_frames);
+		export_video_s = cfg.value<float>("export_video_s", (lbm_T <= 3000ull ? 1.0f : 30.0f));
+	}
+
+	if(headless) {
+		key_P = true; // start immediately in headless mode
+	}
+
 	// ################################################################## define simulation box size, viscosity and volume force ###################################################################
-	const uint3 lbm_N = resolution(float3(3.0f, 3.0f, 1.0f), 181u); // input: simulation box aspect ratio and VRAM occupation in MB, output: grid resolution
-	const float lbm_Re = 100000.0f;
-	const float lbm_u = 0.1f;
-	const ulong lbm_T = 48000ull;
-	const ulong lbm_dt = 10ull;
+	Clock clock_init;
+	const uint3 lbm_N = resolution(float3(3.0f, 3.0f, 1.0f), vram_mb); // input: simulation box aspect ratio and VRAM occupation in MB, output: grid resolution
 	LBM lbm(lbm_N, 1u, 1u, 1u, units.nu_from_Re(lbm_Re, (float)lbm_N.x, lbm_u));
 	// ###################################################################################### define geometry ######################################################################################
 	const float radius = 0.25f*(float)lbm_N.x;
 	const float3 center = float3(lbm.center().x, lbm.center().y, 0.36f*radius);
-	const float lbm_omega=lbm_u/radius, lbm_domega=lbm_omega*lbm_dt;
-	Mesh* mesh = read_stl(get_exe_path()+"../stl/FAN_Solid_Bottom.stl", lbm.size(), center, 2.0f*radius); // https://www.thingiverse.com/thing:6113/files
+	const float lbm_omega = lbm_u / radius, lbm_domega = lbm_omega * (float)lbm_dt;
+
+	string resolved_stl = stl_file;
+	if(!std::filesystem::exists(resolved_stl)) {
+		if(std::filesystem::exists(get_exe_path() + resolved_stl)) {
+			resolved_stl = get_exe_path() + resolved_stl;
+		} else if(std::filesystem::exists(get_exe_path() + "../" + resolved_stl)) {
+			resolved_stl = get_exe_path() + "../" + resolved_stl;
+		}
+	}
+
+	Mesh* mesh = read_stl(resolved_stl, lbm.size(), center, 2.0f*radius);
 	const uint Nx=lbm.get_Nx(), Ny=lbm.get_Ny(), Nz=lbm.get_Nz(); parallel_for(lbm.get_N(), [&](ulong n) { uint x=0u, y=0u, z=0u; lbm.coordinates(n, x, y, z);
 		if(x==0u||x==Nx-1u||y==0u||y==Ny-1u||z==0u) lbm.flags[n] = TYPE_S; // all non periodic
 	}); // ####################################################################### run simulation, export images and data ##########################################################################
 	lbm.graphics.visualization_modes = VIS_FLAG_LATTICE|VIS_FLAG_SURFACE|VIS_Q_CRITERION;
 	lbm.run(0u, lbm_T); // initialize simulation
-	while(lbm.get_t()<lbm_T) { // main simulation loop
+	const double init_time = clock_init.stop();
+
+	Clock clock_compute, clock_export;
+	double compute_time = 0.0;
+	double export_time = 0.0;
+	uint exported_frames = 0u;
+	uint mlups_peak = 0u;
+
+	while(lbm.get_t() < lbm_T) { // main simulation loop
+		clock_compute.start();
 		lbm.voxelize_mesh_on_device(mesh, TYPE_S, center, float3(0.0f), float3(0.0f, 0.0f, lbm_omega));
 		lbm.run(lbm_dt, lbm_T);
 		mesh->rotate(float3x3(float3(0.0f, 0.0f, 1.0f), lbm_domega)); // rotate mesh
-#if defined(GRAPHICS) && !defined(INTERACTIVE_GRAPHICS)
-		if(lbm.graphics.next_frame(lbm_T, 1.0f)) {
+		compute_time += clock_compute.stop();
+
+		const uint current_mlups = to_uint((double)lbm.get_N() * 1E-6 / fmax(info.runtime_lbm_timestep_smooth, 1e-6));
+		mlups_peak = max(mlups_peak, current_mlups);
+
+#if defined(GRAPHICS)
+		if(export_frames && lbm.graphics.next_frame(lbm_T, export_video_s)) {
+			clock_export.start();
 			lbm.graphics.set_camera_free(float3(0.353512f*(float)Nx, -0.150326f*(float)Ny, 1.643939f*(float)Nz), -25.0f, 61.0f, 100.0f);
 			lbm.graphics.write_frame();
+			export_time += clock_export.stop();
+			exported_frames++;
 		}
-#endif // GRAPHICS && !INTERACTIVE_GRAPHICS
+#endif // GRAPHICS
+	}
+
+	if(export_frames && exported_frames > 0u) {
+		sleep(1.0); // allow background lodepng encoders to flush
+	}
+
+	const double total_time = clock_total.stop();
+	const double mlups_avg = (double)lbm.get_N() * (double)lbm.get_t() * 1E-6 / fmax(compute_time, 1e-6);
+	const Device_Info& dev = lbm.get_device().info;
+
+	// Structured terminal telemetry block
+	info.allow_printing.lock();
+	println("\n--- FLUIDX3D_METRICS_START ---");
+	println("device_name: " + dev.name);
+	println("compute_units: " + to_string(dev.compute_units));
+	println("clock_mhz: " + to_string(dev.clock_frequency));
+	println("grid_nx: " + to_string(Nx));
+	println("grid_ny: " + to_string(Ny));
+	println("grid_nz: " + to_string(Nz));
+	println("lattice_cells: " + to_string(lbm.get_N()));
+	println("timesteps: " + to_string(lbm.get_t()));
+	println("velocity: " + to_string(lbm_u, 4u));
+	println("viscosity_nu: " + to_string(units.nu_from_Re(lbm_Re, (float)Nx, lbm_u), 8u));
+	println("reynolds_number: " + to_string(lbm_Re, 1u));
+	println("init_time_s: " + to_string(init_time, 4u));
+	println("compute_time_s: " + to_string(compute_time, 4u));
+	println("export_time_s: " + to_string(export_time, 4u));
+	println("total_time_s: " + to_string(total_time, 4u));
+	println("mlups_peak: " + to_string(mlups_peak));
+	println("mlups_avg: " + to_string(mlups_avg, 2u));
+	println("vram_allocated_mb: " + to_string(info.gpu_mem_required));
+	println("vram_total_mb: " + to_string(dev.memory));
+	println("exported_frames: " + to_string(exported_frames));
+	println("status: SUCCESS");
+	println("--- FLUIDX3D_METRICS_END ---\n");
+	info.allow_printing.unlock();
+
+	// Structured JSON results file
+	const string json_path = get_exe_path() + "experiment_results.json";
+	std::ofstream jf(json_path);
+	if(jf.is_open()) {
+		jf << std::fixed << std::setprecision(4);
+		jf << "{\n";
+		jf << "  \"device_name\": \"" << dev.name << "\",\n";
+		jf << "  \"compute_units\": " << dev.compute_units << ",\n";
+		jf << "  \"clock_mhz\": " << dev.clock_frequency << ",\n";
+		jf << "  \"grid_nx\": " << Nx << ",\n";
+		jf << "  \"grid_ny\": " << Ny << ",\n";
+		jf << "  \"grid_nz\": " << Nz << ",\n";
+		jf << "  \"lattice_cells\": " << lbm.get_N() << ",\n";
+		jf << "  \"timesteps\": " << lbm.get_t() << ",\n";
+		jf << "  \"velocity\": " << lbm_u << ",\n";
+		jf << "  \"viscosity_nu\": " << units.nu_from_Re(lbm_Re, (float)Nx, lbm_u) << ",\n";
+		jf << "  \"reynolds_number\": " << lbm_Re << ",\n";
+		jf << "  \"init_time_s\": " << init_time << ",\n";
+		jf << "  \"compute_time_s\": " << compute_time << ",\n";
+		jf << "  \"export_time_s\": " << export_time << ",\n";
+		jf << "  \"total_time_s\": " << total_time << ",\n";
+		jf << "  \"mlups_peak\": " << mlups_peak << ",\n";
+		jf << "  \"mlups_avg\": " << mlups_avg << ",\n";
+		jf << "  \"vram_allocated_mb\": " << info.gpu_mem_required << ",\n";
+		jf << "  \"vram_total_mb\": " << dev.memory << ",\n";
+		jf << "  \"exported_frames\": " << exported_frames << ",\n";
+		jf << "  \"status\": \"SUCCESS\"\n";
+		jf << "}\n";
+		jf.close();
+		print_info("Experiment metrics saved to: " + json_path);
+	}
+
+	if(headless) {
+		running = false;
 	}
 } /**/
 

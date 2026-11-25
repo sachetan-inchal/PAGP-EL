@@ -469,6 +469,7 @@ public:
 	float get_alpha() const { return lbm_domain[0]->get_alpha(); } // get thermal diffusion coefficient
 	float get_beta() const { return lbm_domain[0]->get_beta(); } // get thermal expansion coefficient
 	ulong get_t() const { return lbm_domain[0]->get_t(); } // get discrete time step in LBM units
+	const Device& get_device(const uint d=0u) const { return lbm_domain[d]->get_device(); }
 	uint get_velocity_set() const { return lbm_domain[0]->get_velocity_set(); }
 	void set_fx(const float fx) { for(uint d=0u; d<get_D(); d++) lbm_domain[d]->set_fx(fx); } // set global froce per volume
 	void set_fy(const float fy) { for(uint d=0u; d<get_D(); d++) lbm_domain[d]->set_fy(fy); } // set global froce per volume

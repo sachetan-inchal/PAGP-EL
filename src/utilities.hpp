@@ -4641,7 +4641,7 @@ public:
 		vector<string> lines = split_regex(file, "\\s*\\n\\s*");
 		for(uint i=0u; i<(uint)lines.size(); i++) {
 			lines[i] = trim(lines[i]); // remove whitespace
-			if(length(lines[i])==0u || begins_with(lines[i], "//") || lines[i].front()=='#' || (lines[i].front()=='['&&lines[i].back()==']')) lines.erase(lines.begin()+i); // remove comment lines
+			if(length(lines[i])==0u || begins_with(lines[i], "//") || lines[i].front()=='#' || (lines[i].front()=='['&&lines[i].back()==']')) { lines.erase(lines.begin()+i); i--; } // remove comment lines
 		}
 		for(uint i=0u; i<(uint)lines.size(); i++) {
 			const vector<string> data = split_regex(lines[i], "\\s*=\\s*"); // split lines in "name = value"
