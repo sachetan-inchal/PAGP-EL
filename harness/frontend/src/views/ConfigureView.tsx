@@ -69,7 +69,8 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
   const [reynoldsNumber, setReynoldsNumber] = useState(100000);
   const [timesteps, setTimesteps] = useState(300);
   const [durationSeconds, setDurationSeconds] = useState(0.3); // simulated physical seconds (1000 steps = 1.0s)
-  const [exportVideoSeconds, setExportVideoSeconds] = useState(1.0); // exported animation duration in seconds
+  const [exportVideoSeconds, setExportVideoSeconds] = useState(0.3); // exported animation duration in seconds
+  const [frameCount, setFrameCount] = useState(18); // total exported frames (exportVideoSeconds * 60)
   const [dt, setDt] = useState(10);
   const [deviceId, setDeviceId] = useState(0);
   const [headless, setHeadless] = useState(true);
@@ -121,19 +122,69 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
   const isVramSafe = activeVram <= 4000;
   const isValid = isTauStable && isMachAcceptable && isVramSafe && velocity >= 0.01 && timesteps >= 50;
 
-  // Handler when user changes duration in seconds (1.0s physical time = 1000 steps, NO UPPER LIMIT)
-  const handleDurationSecondsChange = (seconds: number) => {
-    const sec = Math.max(0.01, seconds);
-    setDurationSeconds(sec);
-    const steps = Math.max(10, Math.round(sec * 1000));
+  // ----------------------------------------------------------------------------
+  // 4-WAY SYNCHRONIZED HANDLERS (No limits, step=any, automatic bidirectional math)
+  // ----------------------------------------------------------------------------
+
+  // 1. When Physical Seconds changes: adjusts Timesteps, Video Scale, and Frames
+  const handlePhysicalSecondsChange = (val: string | number) => {
+    const sec = typeof val === 'string' ? parseFloat(val) : val;
+    if (isNaN(sec) || sec <= 0) {
+      setDurationSeconds(0);
+      return;
+    }
+    const cleanSec = Math.max(0.01, sec);
+    setDurationSeconds(cleanSec);
+    const steps = Math.max(10, Math.round(cleanSec * 1000));
     setTimesteps(steps);
+    const vidSec = Number(cleanSec.toFixed(2));
+    setExportVideoSeconds(vidSec);
+    setFrameCount(Math.max(1, Math.round(cleanSec * 60)));
   };
 
-  // Handler when user changes discrete timesteps (NO UPPER LIMIT)
-  const handleTimestepsChange = (steps: number) => {
-    const s = Math.max(10, steps);
-    setTimesteps(s);
-    setDurationSeconds(Number((s / 1000.0).toFixed(3)));
+  // 2. When LBM Timesteps changes: adjusts Physical Seconds, Video Scale, and Frames
+  const handleTimestepsChange = (val: string | number) => {
+    const steps = typeof val === 'string' ? parseInt(val) : val;
+    if (isNaN(steps) || steps <= 0) {
+      setTimesteps(0);
+      return;
+    }
+    const cleanSteps = Math.max(10, steps);
+    setTimesteps(cleanSteps);
+    const sec = Number((cleanSteps / 1000.0).toFixed(3));
+    setDurationSeconds(sec);
+    const vidSec = Number(sec.toFixed(2));
+    setExportVideoSeconds(vidSec);
+    setFrameCount(Math.max(1, Math.round(sec * 60)));
+  };
+
+  // 3. When Video Sampling Scale changes: adjusts Frames, Seconds, and Timesteps
+  const handleVideoSecondsChange = (val: string | number) => {
+    const vSec = typeof val === 'string' ? parseFloat(val) : val;
+    if (isNaN(vSec) || vSec <= 0) {
+      setExportVideoSeconds(0);
+      return;
+    }
+    const cleanVSec = Math.max(0.1, vSec);
+    setExportVideoSeconds(cleanVSec);
+    setFrameCount(Math.max(1, Math.round(cleanVSec * 60)));
+    setDurationSeconds(cleanVSec);
+    setTimesteps(Math.max(10, Math.round(cleanVSec * 1000)));
+  };
+
+  // 4. When Exported Frame Count changes: adjusts Video Scale, Seconds, and Timesteps
+  const handleFrameCountChange = (val: string | number) => {
+    const frames = typeof val === 'string' ? parseInt(val) : val;
+    if (isNaN(frames) || frames <= 0) {
+      setFrameCount(0);
+      return;
+    }
+    const cleanFrames = Math.max(1, frames);
+    setFrameCount(cleanFrames);
+    const vidSec = Number((cleanFrames / 60.0).toFixed(2));
+    setExportVideoSeconds(vidSec);
+    setDurationSeconds(vidSec);
+    setTimesteps(Math.max(10, Math.round(vidSec * 1000)));
   };
 
   // Estimated GPU Wall-Clock Compute Time on RTX 3050 (based on measured ~1280 MLUPs/s)
@@ -462,70 +513,111 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
               </select>
             </div>
 
-            {/* Simulation Duration & Timesteps (Direct Input - No Limit, No Sliders) */}
-            <div className="space-y-3 bg-gray-950/70 p-4 rounded-lg border border-gray-800">
+            {/* 4-Way Synchronized Simulation & Frame Control (No Limits, No Step Errors) */}
+            <div className="space-y-4 bg-gray-950/80 p-4 rounded-xl border border-gray-800 shadow-xl">
               <div className="flex justify-between items-center text-xs">
                 <span className="text-gray-200 font-bold flex items-center">
-                  <Clock className="w-3.5 h-3.5 mr-1 text-cyan-400" />
-                  Simulation Duration (No Time Limit)
+                  <Clock className="w-3.5 h-3.5 mr-1.5 text-cyan-400" />
+                  Simulation & Video Duration (Auto-Synchronized)
                 </span>
-                <span className="text-[10px] text-emerald-400 font-mono font-semibold bg-emerald-950/60 border border-emerald-500/30 px-2 py-0.5 rounded">
-                  Uncapped Duration
+                <span className="text-[10px] text-emerald-400 font-mono font-semibold bg-emerald-950/80 border border-emerald-500/30 px-2 py-0.5 rounded-full">
+                  No Step Error • 4-Way Sync
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[11px] text-gray-400 mb-1 block">Physical Seconds</label>
-                  <div className="flex items-center space-x-1.5">
-                    <input
-                      type="number"
-                      min="0.1"
-                      step="0.5"
-                      value={durationSeconds}
-                      onChange={(e) => handleDurationSecondsChange(parseFloat(e.target.value) || 0.1)}
-                      className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
-                      placeholder="e.g. 10.0"
-                    />
-                    <span className="text-xs text-gray-400 font-mono">sec</span>
-                  </div>
+                {/* 1. Physical Seconds */}
+                <div className="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
+                  <label className="text-[11px] font-semibold text-gray-300 mb-1 flex items-center justify-between">
+                    <span>1. Physical Seconds</span>
+                    <span className="text-[10px] text-gray-500 font-mono">sec</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    value={durationSeconds || ''}
+                    onChange={(e) => handlePhysicalSecondsChange(e.target.value)}
+                    className="w-full bg-gray-950 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
+                    placeholder="e.g. 3.1"
+                  />
+                  <div className="text-[10px] text-gray-500 mt-1 font-mono">1.0s = 1000 steps</div>
                 </div>
 
-                <div>
-                  <label className="text-[11px] text-gray-400 mb-1 block">LBM Timesteps</label>
-                  <div className="flex items-center space-x-1.5">
-                    <input
-                      type="number"
-                      min="50"
-                      step="500"
-                      value={timesteps}
-                      onChange={(e) => handleTimestepsChange(parseInt(e.target.value) || 50)}
-                      className="w-full bg-gray-900 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
-                      placeholder="e.g. 5000"
-                    />
-                    <span className="text-xs text-gray-400 font-mono">steps</span>
-                  </div>
+                {/* 2. LBM Timesteps */}
+                <div className="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
+                  <label className="text-[11px] font-semibold text-gray-300 mb-1 flex items-center justify-between">
+                    <span>2. LBM Timesteps</span>
+                    <span className="text-[10px] text-gray-500 font-mono">steps</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="10"
+                    value={timesteps || ''}
+                    onChange={(e) => handleTimestepsChange(e.target.value)}
+                    className="w-full bg-gray-950 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-cyan-400 font-mono font-bold focus:outline-none focus:border-cyan-500"
+                    placeholder="e.g. 3100"
+                  />
+                  <div className="text-[10px] text-gray-500 mt-1 font-mono">Discrete GPU steps</div>
+                </div>
+
+                {/* 3. Video Sampling Scale */}
+                <div className="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
+                  <label className="text-[11px] font-semibold text-gray-300 mb-1 flex items-center justify-between">
+                    <span>3. Video Sampling</span>
+                    <span className="text-[10px] text-gray-500 font-mono">sec</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.1"
+                    value={exportVideoSeconds || ''}
+                    onChange={(e) => handleVideoSecondsChange(e.target.value)}
+                    className="w-full bg-gray-950 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-purple-400 font-mono font-bold focus:outline-none focus:border-purple-500"
+                    placeholder="e.g. 3.1"
+                  />
+                  <div className="text-[10px] text-gray-500 mt-1 font-mono">Scale @ 60 fps</div>
+                </div>
+
+                {/* 4. Total Frames to Export */}
+                <div className="bg-gray-900/80 p-3 rounded-lg border border-gray-800">
+                  <label className="text-[11px] font-semibold text-gray-300 mb-1 flex items-center justify-between">
+                    <span>4. Rendered Frames</span>
+                    <span className="text-[10px] text-gray-500 font-mono">frames</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    value={frameCount || ''}
+                    onChange={(e) => handleFrameCountChange(e.target.value)}
+                    className="w-full bg-gray-950 border border-gray-700 rounded px-2.5 py-1.5 text-xs text-purple-400 font-mono font-bold focus:outline-none focus:border-purple-500"
+                    placeholder="e.g. 186"
+                  />
+                  <div className="text-[10px] text-gray-500 mt-1 font-mono">High-res PNG frames</div>
                 </div>
               </div>
 
-              {/* Quick Duration Presets */}
-              <div className="flex flex-wrap gap-1.5 pt-1">
+              {/* Quick Preset Buttons */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-gray-800/60">
+                <span className="text-[10px] text-gray-500 mr-1 font-mono">Presets:</span>
                 {[
-                  { label: '0.5s (500 steps)', sec: 0.5 },
-                  { label: '1s (1k)', sec: 1.0 },
-                  { label: '3s (3k)', sec: 3.0 },
-                  { label: '5s (5k)', sec: 5.0 },
-                  { label: '10s (10k)', sec: 10.0 },
-                  { label: '30s (30k)', sec: 30.0 },
-                  { label: '60s (60k)', sec: 60.0 },
+                  { label: '0.5s (500 steps, 30 frames)', sec: 0.5 },
+                  { label: '1s (1k steps, 60 frames)', sec: 1.0 },
+                  { label: '3.1s (3.1k steps, 186 frames)', sec: 3.1 },
+                  { label: '5s (5k steps, 300 frames)', sec: 5.0 },
+                  { label: '10s (10k steps, 600 frames)', sec: 10.0 },
+                  { label: '30s (30k steps, 1800 frames)', sec: 30.0 },
+                  { label: '60s (60k steps, 3600 frames)', sec: 60.0 },
                 ].map((p) => (
                   <button
                     key={p.sec}
                     type="button"
-                    onClick={() => handleDurationSecondsChange(p.sec)}
+                    onClick={() => handlePhysicalSecondsChange(p.sec)}
                     className={`px-2 py-1 rounded text-[10px] font-mono transition-all ${
-                      Math.abs(durationSeconds - p.sec) < 0.05
-                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                      Math.abs(durationSeconds - p.sec) < 0.02
+                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 shadow-sm'
                         : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-800'
                     }`}
                   >
@@ -534,58 +626,13 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
                 ))}
               </div>
 
-              {/* Estimated GPU compute duration indicator */}
-              <div className="pt-2 border-t border-gray-800/80 flex items-center justify-between text-[11px]">
-                <span className="text-gray-400">Est. GPU Run Time:</span>
+              {/* Live estimated hardware run time */}
+              <div className="pt-2 border-t border-gray-800/60 flex items-center justify-between text-[11px]">
+                <span className="text-gray-400">Estimated OpenCL GPU Runtime:</span>
                 <span className="text-emerald-400 font-mono font-bold">
                   ~{estGpuSeconds < 0.05 ? '< 0.05' : estGpuSeconds.toFixed(2)}s on GPU
                 </span>
               </div>
-            </div>
-
-            {/* Animation / Video Export Sampling (Direct Input - No Limit) */}
-            <div className="space-y-3 bg-gray-950/70 p-4 rounded-lg border border-gray-800">
-              <div className="flex justify-between items-center text-xs">
-                <span className="text-gray-200 font-medium">Rendered Video Sampling Scale</span>
-                <div className="flex items-center space-x-1.5">
-                  <input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    value={exportVideoSeconds}
-                    onChange={(e) => setExportVideoSeconds(parseFloat(e.target.value) || 1.0)}
-                    className="w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-xs text-purple-400 font-mono font-bold text-right focus:outline-none focus:border-cyan-500"
-                  />
-                  <span className="text-xs text-gray-400 font-mono">sec</span>
-                </div>
-              </div>
-
-              {/* Quick Animation Scale Presets */}
-              <div className="flex flex-wrap gap-1.5">
-                {[
-                  { label: '1s (60 frames)', val: 1.0 },
-                  { label: '2s (120 frames)', val: 2.0 },
-                  { label: '5s (300 frames)', val: 5.0 },
-                  { label: '10s (600 frames)', val: 10.0 },
-                  { label: '20s (1200 frames)', val: 20.0 },
-                ].map((p) => (
-                  <button
-                    key={p.val}
-                    type="button"
-                    onClick={() => setExportVideoSeconds(p.val)}
-                    className={`px-2 py-1 rounded text-[10px] font-mono transition-all ${
-                      Math.abs(exportVideoSeconds - p.val) < 0.1
-                        ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50'
-                        : 'bg-gray-900 text-gray-400 hover:text-white border border-gray-800'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[10px] text-gray-500 font-mono">
-                Higher sampling seconds capture more high-res frames evenly distributed across the entire simulation run (60 fps scale).
-              </p>
             </div>
 
             {/* Steps per rotation dt */}
