@@ -324,7 +324,7 @@ export const PerformanceView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60 font-mono">
-                  {series.map((item, idx) => (
+                  {series.map((item: any, idx: number) => (
                     <tr key={idx} className="hover:bg-gray-800/40 transition">
                       <td className="py-3 px-4 font-sans font-medium text-white">{item.name}</td>
                       <td className="py-3 px-4 text-gray-300">{item.lattice_cells.toLocaleString()}</td>

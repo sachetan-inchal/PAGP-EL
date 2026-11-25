@@ -41,6 +41,16 @@ def init_db():
         summary_metrics TEXT
     )
     """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS autotune_runs (
+        id TEXT PRIMARY KEY,
+        metric_type TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        device_name TEXT NOT NULL,
+        parameters TEXT NOT NULL,
+        results TEXT NOT NULL
+    )
+    """)
     conn.commit()
     conn.close()
 
@@ -208,4 +218,65 @@ def list_batches() -> List[Dict[str, Any]]:
         }
         for r in rows
     ]
+
+# --- AutoTune-FX Database Helpers ---
+
+def save_autotune_run(metric_type: str, device_name: str, parameters: Dict[str, Any], results: Dict[str, Any]) -> str:
+    import uuid
+    run_id = f"at_{metric_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
+    conn = get_connection()
+    cursor = conn.cursor()
+    now = datetime.now().isoformat()
+    cursor.execute("""
+        INSERT INTO autotune_runs (id, metric_type, created_at, device_name, parameters, results)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (run_id, metric_type, now, device_name, json.dumps(parameters), json.dumps(results)))
+    conn.commit()
+    conn.close()
+    return run_id
+
+def get_latest_autotune_run(metric_type: str) -> Optional[Dict[str, Any]]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT * FROM autotune_runs WHERE metric_type = ? ORDER BY created_at DESC LIMIT 1
+    """, (metric_type,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "metric_type": row["metric_type"],
+        "created_at": row["created_at"],
+        "device_name": row["device_name"],
+        "parameters": json.loads(row["parameters"]) if row["parameters"] else {},
+        "results": json.loads(row["results"]) if row["results"] else {}
+    }
+
+def get_all_autotune_runs() -> List[Dict[str, Any]]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM autotune_runs ORDER BY created_at DESC")
+    rows = cursor.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r["id"],
+            "metric_type": r["metric_type"],
+            "created_at": r["created_at"],
+            "device_name": r["device_name"],
+            "parameters": json.loads(r["parameters"]) if r["parameters"] else {},
+            "results": json.loads(r["results"]) if r["results"] else {}
+        }
+        for r in rows
+    ]
+
+def clear_all_autotune_runs():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM autotune_runs")
+    conn.commit()
+    conn.close()
+
 

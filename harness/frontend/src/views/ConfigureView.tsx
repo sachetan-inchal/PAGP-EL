@@ -79,7 +79,7 @@ export const ConfigureView: React.FC<ConfigureViewProps> = ({
 
   // Sync default device when systemInfo arrives
   useEffect(() => {
-    if (systemInfo && systemInfo.default_device_id !== undefined) {
+    if (systemInfo && systemInfo.default_device_id !== undefined && systemInfo.default_device_id !== null) {
       setDeviceId(systemInfo.default_device_id);
     }
   }, [systemInfo]);

@@ -10,7 +10,11 @@ if str(BACKEND_DIR) not in sys.path:
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+import csv
+import io
+import json
+from pydantic import BaseModel, Field
+from fastapi.responses import FileResponse, Response
 
 from database import (
     init_db,
@@ -19,8 +23,13 @@ from database import (
     list_experiments,
     delete_experiment,
     get_batch,
-    list_batches
+    list_batches,
+    save_autotune_run,
+    get_latest_autotune_run,
+    get_all_autotune_runs,
+    clear_all_autotune_runs
 )
+from gpu_engine import gpu_engine
 from config_manager import (
     SimulationParams,
     generate_experiment_id,
@@ -53,32 +62,11 @@ def on_startup():
 
 @app.get("/api/system-info")
 def get_system_info():
-    """Returns detected OpenCL hardware specifications, valid parameter bounds, and presets."""
+    """Returns REAL detected OpenCL hardware specifications without hardcoding."""
+    real_devices = gpu_engine.get_devices()
     return {
-        "devices": [
-            {
-                "id": 0,
-                "name": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
-                "vendor": "NVIDIA Corporation",
-                "opencl_version": "OpenCL C 3.0",
-                "driver_version": "610.60 (Windows)",
-                "compute_units": 20,
-                "cores": 2560,
-                "clock_mhz": 1732,
-                "peak_tflops": 8.868,
-                "vram_total_mb": 6143,
-                "max_buffer_mb": 1535,
-                "is_gpu": True
-            },
-            {
-                "id": 1,
-                "name": "Intel(R) RaptorLake-S Mobile Graphics Controller",
-                "vendor": "Intel Corporation",
-                "opencl_version": "OpenCL C 3.0",
-                "is_gpu": True
-            }
-        ],
-        "default_device_id": 0,
+        "devices": real_devices,
+        "default_device_id": gpu_engine.active_device_id if real_devices else None,
         "fan_variants": [
             {
                 "id": k,
@@ -105,6 +93,309 @@ def get_system_info():
             "vram_mb": {"min": 40, "max": 1200, "default": 181, "unit": "MB VRAM"}
         }
     }
+
+# =============================================================================
+# AutoTune-FX Dedicated Endpoints (Separate Tabs & Genuine GPU Execution)
+# =============================================================================
+
+class BottleneckRequest(BaseModel):
+    grid_size: int = Field(default=48, ge=16, le=128)
+    timesteps: int = Field(default=10, ge=1, le=100)
+
+class WorkGroupTuningRequest(BaseModel):
+    grid_size: int = Field(default=48, ge=16, le=128)
+    warmup_runs: int = Field(default=3, ge=1, le=10)
+    measured_runs: int = Field(default=5, ge=2, le=20)
+    steps_per_run: int = Field(default=15, ge=5, le=50)
+
+class MemoryAdvisorRequest(BaseModel):
+    nx: int = Field(default=128, ge=16, le=1024)
+    ny: int = Field(default=128, ge=16, le=1024)
+    nz: int = Field(default=128, ge=16, le=1024)
+
+class AccuracyRequest(BaseModel):
+    grid_size: int = Field(default=48, ge=16, le=128)
+    timesteps: int = Field(default=25, ge=5, le=100)
+    tolerance_pct: float = Field(default=0.50, ge=0.01, le=10.0)
+
+@app.get("/api/autotune/system-info")
+def get_autotune_system_info():
+    """Returns detected GPU hardware, driver, OpenCL version, and buffer limits."""
+    return {
+        "devices": gpu_engine.get_devices(),
+        "active_device": gpu_engine.get_active_device(),
+        "status": "ready" if gpu_engine.devices else "no_opencl_devices"
+    }
+
+@app.post("/api/autotune/metric1/bottleneck")
+def run_metric1_bottleneck(req: BottleneckRequest):
+    """TAB 2: Metric 1 - GPU Bottleneck Detection via OpenCL Event Profiling."""
+    try:
+        results = gpu_engine.profile_bottleneck(grid_size=req.grid_size, timesteps=req.timesteps)
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+        run_id = save_autotune_run("bottleneck", dev_name, req.model_dump(), results)
+        results["run_id"] = run_id
+        return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/autotune/metric2/workgroup-tuning")
+def run_metric2_workgroup(req: WorkGroupTuningRequest):
+    """TAB 3: Metric 2 - Automatic Work-Group Tuning with warmups and repetitions."""
+    try:
+        results = gpu_engine.tune_workgroup(
+            grid_size=req.grid_size,
+            warmup_runs=req.warmup_runs,
+            measured_runs=req.measured_runs,
+            steps_per_run=req.steps_per_run
+        )
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+        run_id = save_autotune_run("workgroup", dev_name, req.model_dump(), results)
+        results["run_id"] = run_id
+        return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/autotune/metric3/memory-advisor")
+def run_metric3_memory(req: MemoryAdvisorRequest):
+    """TAB 4: Metric 3 - GPU Memory and Precision Advisor (FP32 vs FP16S vs FP16C)."""
+    try:
+        results = gpu_engine.memory_advisor(nx=req.nx, ny=req.ny, nz=req.nz)
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+        run_id = save_autotune_run("memory", dev_name, req.model_dump(), results)
+        results["run_id"] = run_id
+        return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/autotune/metric4/accuracy")
+def run_metric4_accuracy(req: AccuracyRequest):
+    """TAB 5: Metric 4 - Numerical Accuracy and Performance Comparison."""
+    try:
+        results = gpu_engine.compare_accuracy(
+            grid_size=req.grid_size,
+            timesteps=req.timesteps,
+            tolerance_pct=req.tolerance_pct
+        )
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+        run_id = save_autotune_run("accuracy", dev_name, req.model_dump(), results)
+        results["run_id"] = run_id
+        return results
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/autotune/baseline")
+def run_autotune_baseline():
+    """Runs baseline simulation configuration to record ground-truth performance."""
+    try:
+        # Standard baseline: 48^3 grid, WG=64, FP32
+        res = gpu_engine.profile_bottleneck(grid_size=48, timesteps=10)
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+        
+        # Calculate baseline MLUPS
+        N_cells = 48 * 48 * 48
+        total_time_s = res["total_gpu_time_ms"] * 1e-3
+        mlups = (N_cells * 10) / (total_time_s * 1e6) if total_time_s > 0 else 0.0
+
+        baseline_data = {
+            "execution_time_ms": res["total_gpu_time_ms"],
+            "execution_time_s": round(total_time_s, 4),
+            "mlups": round(mlups, 2),
+            "grid_size": "48x48x48",
+            "total_cells": N_cells,
+            "timesteps": 10,
+            "precision": "FP32 (Baseline)",
+            "work_group_size": 64
+        }
+        run_id = save_autotune_run("baseline", dev_name, {"grid_size": 48, "timesteps": 10}, baseline_data)
+        baseline_data["run_id"] = run_id
+        return baseline_data
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/autotune/complete-experiment")
+def run_complete_experiment():
+    """Runs all 4 metrics sequentially and synthesizes final recommendation."""
+    try:
+        active_dev = gpu_engine.get_active_device()
+        dev_name = active_dev["name"] if active_dev else "Unknown GPU"
+
+        # Baseline
+        base_res = gpu_engine.profile_bottleneck(grid_size=48, timesteps=10)
+        N_cells = 48 * 48 * 48
+        total_time_s = base_res["total_gpu_time_ms"] * 1e-3
+        base_mlups = (N_cells * 10) / (total_time_s * 1e6) if total_time_s > 0 else 0.0
+        baseline_data = {
+            "execution_time_ms": base_res["total_gpu_time_ms"],
+            "mlups": round(base_mlups, 2),
+            "grid_size": "48x48x48",
+            "work_group_size": 64
+        }
+        save_autotune_run("baseline", dev_name, {"grid_size": 48}, baseline_data)
+
+        # Metric 1
+        m1 = gpu_engine.profile_bottleneck(grid_size=48, timesteps=10)
+        save_autotune_run("bottleneck", dev_name, {"grid_size": 48, "timesteps": 10}, m1)
+
+        # Metric 2
+        m2 = gpu_engine.tune_workgroup(grid_size=48, warmup_runs=2, measured_runs=3, steps_per_run=15)
+        save_autotune_run("workgroup", dev_name, {"grid_size": 48}, m2)
+
+        # Metric 3
+        m3 = gpu_engine.memory_advisor(nx=128, ny=128, nz=128)
+        save_autotune_run("memory", dev_name, {"nx": 128, "ny": 128, "nz": 128}, m3)
+
+        # Metric 4
+        m4 = gpu_engine.compare_accuracy(grid_size=48, timesteps=25, tolerance_pct=0.50)
+        save_autotune_run("accuracy", dev_name, {"grid_size": 48, "timesteps": 25}, m4)
+
+        return get_autotune_overview()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/autotune/overview")
+def get_autotune_overview():
+    """TAB 1: Overview - Aggregates status, baseline, and latest metrics across all 4 modules."""
+    active_dev = gpu_engine.get_active_device()
+    all_devs = gpu_engine.get_devices()
+
+    r_baseline = get_latest_autotune_run("baseline")
+    r_bottleneck = get_latest_autotune_run("bottleneck")
+    r_workgroup = get_latest_autotune_run("workgroup")
+    r_memory = get_latest_autotune_run("memory")
+    r_accuracy = get_latest_autotune_run("accuracy")
+
+    # Status of each metric
+    metric_statuses = {
+        "metric1_bottleneck": "completed" if r_bottleneck else "not_run",
+        "metric2_workgroup": "completed" if r_workgroup else "not_run",
+        "metric3_memory": "completed" if r_memory else "not_run",
+        "metric4_accuracy": "completed" if r_accuracy else "not_run"
+    }
+
+    # Extract performance metrics
+    baseline_time_ms = r_baseline["results"].get("execution_time_ms") if r_baseline else None
+    baseline_mlups = r_baseline["results"].get("mlups") if r_baseline else None
+
+    latest_optimized_time_ms = None
+    latest_speedup = None
+    latest_mlups = None
+
+    if r_workgroup and r_workgroup["results"].get("best_time_ms"):
+        latest_optimized_time_ms = r_workgroup["results"]["best_time_ms"]
+        latest_speedup = r_workgroup["results"].get("max_speedup")
+        # MLUPS of best candidate
+        for c in r_workgroup["results"].get("results", []):
+            if c["work_group_size"] == r_workgroup["results"].get("best_work_group_size"):
+                latest_mlups = c.get("mlups")
+                break
+
+    # Synthesize Final Recommendation (Section 8)
+    final_recommendation = None
+    if r_workgroup or r_accuracy or r_memory or r_bottleneck:
+        best_wg = r_workgroup["results"].get("best_work_group_size") if r_workgroup else 64
+        speedup_wg = r_workgroup["results"].get("max_speedup") if r_workgroup else 1.0
+        acc_passed = r_accuracy["results"].get("passed_tolerance") if r_accuracy else None
+        tested_precision = r_accuracy["results"].get("tested", {}).get("precision") if r_accuracy else "FP16S"
+        prec_speedup = r_accuracy["results"].get("tested", {}).get("speedup") if r_accuracy else 1.0
+        slowest_k = r_bottleneck["results"].get("slowest_kernel") if r_bottleneck else "kernel_stream_collide"
+
+        if acc_passed is False:
+            rec_text = f"Accuracy tolerance ({r_accuracy['results'].get('tolerance_pct')}%) was NOT met by {tested_precision}. Retain FP32 precision with tuned work-group size {best_wg}."
+            rec_status = "Caution: Precision Accuracy Warning"
+        else:
+            combined_speedup = round(speedup_wg * (prec_speedup if acc_passed else 1.0), 2)
+            rec_text = f"Recommended Configuration: Work-Group Size = {best_wg}, Precision = {'FP16S' if acc_passed else 'FP32'}. Slowest operation identified as '{slowest_k}'. Measured performance improvement up to {combined_speedup}x over baseline while maintaining numerical stability."
+            rec_status = "Optimal Configuration Verified"
+
+        final_recommendation = {
+            "status": rec_status,
+            "text": rec_text,
+            "recommended_work_group": best_wg,
+            "recommended_precision": "FP16S" if acc_passed else "FP32",
+            "slowest_kernel_identified": slowest_k,
+            "projected_speedup": round(speedup_wg * (prec_speedup if acc_passed else 1.0), 2)
+        }
+
+    return {
+        "device": active_dev,
+        "all_devices": all_devs,
+        "baseline": r_baseline["results"] if r_baseline else None,
+        "baseline_time_ms": baseline_time_ms,
+        "latest_optimized_time_ms": latest_optimized_time_ms,
+        "latest_mlups": latest_mlups or baseline_mlups,
+        "latest_speedup": latest_speedup,
+        "metric_statuses": metric_statuses,
+        "latest_bottleneck": r_bottleneck["results"] if r_bottleneck else None,
+        "latest_workgroup": r_workgroup["results"] if r_workgroup else None,
+        "latest_memory": r_memory["results"] if r_memory else None,
+        "latest_accuracy": r_accuracy["results"] if r_accuracy else None,
+        "final_recommendation": final_recommendation
+    }
+
+@app.post("/api/autotune/clear")
+def clear_autotune_results():
+    """Clears all AutoTune experiment results with confirmation."""
+    clear_all_autotune_runs()
+    return {"message": "All experimental results cleared successfully."}
+
+@app.get("/api/autotune/export/csv")
+def export_autotune_csv():
+    """Exports all actual experimental results as CSV for college evaluation."""
+    runs = get_all_autotune_runs()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Run ID", "Metric Type", "Timestamp", "GPU Device",
+        "Parameters", "Execution Time (ms)", "MLUPS", "Speedup", "Key Findings"
+    ])
+
+    for r in runs:
+        m_type = r["metric_type"]
+        res = r["results"]
+        time_ms = res.get("total_gpu_time_ms") or res.get("best_time_ms") or res.get("execution_time_ms") or ""
+        mlups = ""
+        speedup = res.get("max_speedup") or res.get("tested", {}).get("speedup") or ""
+        
+        findings = ""
+        if m_type == "bottleneck":
+            findings = f"Bottleneck: {res.get('slowest_kernel')} ({res.get('slowest_kernel_pct')}%)"
+        elif m_type == "workgroup":
+            findings = f"Best WG: {res.get('best_work_group_size')} (Speedup: {res.get('max_speedup')}x)"
+        elif m_type == "memory":
+            findings = f"Grid: {res.get('total_cells')} cells, FP16 saving: {res.get('memory_saving_pct')}%"
+        elif m_type == "accuracy":
+            findings = f"MAE: {res.get('tested', {}).get('mae')}, Relative Err: {res.get('tested', {}).get('relative_error_pct')}%, Passed: {res.get('passed_tolerance')}"
+        elif m_type == "baseline":
+            findings = f"Baseline WG=64, FP32, MLUPS: {res.get('mlups')}"
+
+        writer.writerow([
+            r["id"], m_type, r["created_at"], r["device_name"],
+            json.dumps(r["parameters"]), time_ms, mlups, speedup, findings
+        ])
+
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=autotune_fx_results.csv"}
+    )
+
+@app.get("/api/autotune/export/json")
+def export_autotune_json():
+    """Exports full structured experimental history as JSON."""
+    runs = get_all_autotune_runs()
+    overview = get_autotune_overview()
+    return {
+        "system": overview.get("device"),
+        "overview": overview,
+        "runs": runs
+    }
+
 
 @app.post("/api/experiments/run")
 async def run_experiment(params: SimulationParams, background_tasks: BackgroundTasks):

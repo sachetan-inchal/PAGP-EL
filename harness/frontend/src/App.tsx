@@ -1,102 +1,123 @@
 import React, { useEffect, useState } from 'react';
 import { Header } from './components/Header';
-import { ConfigureView } from './views/ConfigureView';
-import { ExecutionView } from './views/ExecutionView';
-import { ResultsView } from './views/ResultsView';
-import { PerformanceView } from './views/PerformanceView';
-import { HistoryView } from './views/HistoryView';
-import { fetchSystemInfo, runExperiment } from './api';
-import { SystemInfo, SimulationParams } from './types';
+import { OverviewView } from './views/OverviewView';
+import { BottleneckView } from './views/BottleneckView';
+import { WorkGroupView } from './views/WorkGroupView';
+import { MemoryAdvisorView } from './views/MemoryAdvisorView';
+import { AccuracyView } from './views/AccuracyView';
+import { fetchAutoTuneOverview } from './api';
+import {
+  AutoTuneOverview,
+  BottleneckResult,
+  WorkGroupResult,
+  MemoryAdvisorResult,
+  AccuracyResult
+} from './types';
 
 export function App() {
-  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
-  const [currentTab, setCurrentTab] = useState<string>('configure');
-  const [activeExpId, setActiveExpId] = useState<string | null>(null);
-  const [selectedExpIdForResults, setSelectedExpIdForResults] = useState<string | null>(null);
-  const [isRunning, setIsRunning] = useState<boolean>(false);
-  const [isLaunching, setIsLaunching] = useState<boolean>(false);
+  const [overview, setOverview] = useState<AutoTuneOverview | null>(null);
+  const [currentTab, setCurrentTab] = useState<string>('overview');
+  const [isLoadingOverview, setIsLoadingOverview] = useState<boolean>(true);
 
-  useEffect(() => {
-    fetchSystemInfo()
-      .then(info => setSystemInfo(info))
-      .catch(err => console.error('Failed to load system info', err));
-  }, []);
+  // Cached individual results (persisting across tab switches)
+  const [bottleneckResult, setBottleneckResult] = useState<BottleneckResult | null>(null);
+  const [workGroupResult, setWorkGroupResult] = useState<WorkGroupResult | null>(null);
+  const [memoryResult, setMemoryResult] = useState<MemoryAdvisorResult | null>(null);
+  const [accuracyResult, setAccuracyResult] = useState<AccuracyResult | null>(null);
 
-  const handleLaunch = async (params: SimulationParams) => {
-    setIsLaunching(true);
+  const loadOverview = async () => {
     try {
-      const res = await runExperiment(params);
-      setActiveExpId(res.experiment_id);
-      setSelectedExpIdForResults(res.experiment_id);
-      setIsRunning(true);
-      setCurrentTab('execution');
+      const data = await fetchAutoTuneOverview();
+      setOverview(data);
+      if (data.latest_bottleneck) setBottleneckResult(data.latest_bottleneck);
+      if (data.latest_workgroup) setWorkGroupResult(data.latest_workgroup);
+      if (data.latest_memory) setMemoryResult(data.latest_memory);
+      if (data.latest_accuracy) setAccuracyResult(data.latest_accuracy);
+    } catch (err) {
+      console.error('Failed to load AutoTune overview', err);
     } finally {
-      setIsLaunching(false);
+      setIsLoadingOverview(false);
     }
   };
 
-  const handleViewResults = (expId: string) => {
-    setSelectedExpIdForResults(expId);
-    setCurrentTab('results');
-  };
+  useEffect(() => {
+    loadOverview();
+  }, []);
 
-  const handleViewPerformance = () => {
-    setCurrentTab('performance');
-  };
-
-  const handleExperimentComplete = () => {
-    setIsRunning(false);
+  const metricStatuses = overview?.metric_statuses || {
+    metric1_bottleneck: 'not_run',
+    metric2_workgroup: 'not_run',
+    metric3_memory: 'not_run',
+    metric4_accuracy: 'not_run'
   };
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-gray-200 flex flex-col font-sans">
+    <div className="min-h-screen bg-[#070a12] text-slate-200 flex flex-col font-sans selection:bg-cyan-500 selection:text-black">
       <Header
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
-        systemInfo={systemInfo}
-        activeExpId={activeExpId}
-        isRunning={isRunning}
+        activeDevice={overview?.device || null}
+        metricStatuses={metricStatuses}
+        isRunning={false}
       />
 
-      <main className="flex-1 pb-12">
-        {currentTab === 'configure' && (
-          <ConfigureView
-            systemInfo={systemInfo}
-            onLaunch={handleLaunch}
-            isLaunching={isLaunching}
-            isRunning={isRunning}
+      <main className="flex-1 pb-16">
+        {/* TAB 1: OVERVIEW */}
+        {currentTab === 'overview' && (
+          <OverviewView
+            overview={overview}
+            onRefresh={loadOverview}
+            onNavigateTab={(tab) => setCurrentTab(tab)}
           />
         )}
 
-        {currentTab === 'execution' && (
-          <ExecutionView
-            activeExpId={activeExpId}
-            onViewResults={handleViewResults}
-            onViewPerformance={handleViewPerformance}
-            onExperimentComplete={handleExperimentComplete}
+        {/* TAB 2: METRIC 1 - GPU BOTTLENECK DETECTION */}
+        {currentTab === 'metric1' && (
+          <BottleneckView
+            initialResult={bottleneckResult}
+            onResultUpdated={(res) => {
+              setBottleneckResult(res);
+              loadOverview();
+            }}
           />
         )}
 
-        {currentTab === 'results' && (
-          <ResultsView
-            initialExpId={selectedExpIdForResults}
-            onSelectExpId={(id) => setSelectedExpIdForResults(id)}
+        {/* TAB 3: METRIC 2 - AUTOMATIC WORK-GROUP TUNING */}
+        {currentTab === 'metric2' && (
+          <WorkGroupView
+            initialResult={workGroupResult}
+            onResultUpdated={(res) => {
+              setWorkGroupResult(res);
+              loadOverview();
+            }}
           />
         )}
 
-        {currentTab === 'performance' && (
-          <PerformanceView />
+        {/* TAB 4: METRIC 3 - GPU MEMORY AND PRECISION ADVISOR */}
+        {currentTab === 'metric3' && (
+          <MemoryAdvisorView
+            initialResult={memoryResult}
+            onResultUpdated={(res) => {
+              setMemoryResult(res);
+              loadOverview();
+            }}
+          />
         )}
 
-        {currentTab === 'history' && (
-          <HistoryView
-            onSelectExperiment={handleViewResults}
+        {/* TAB 5: METRIC 4 - NUMERICAL ACCURACY AND PERFORMANCE */}
+        {currentTab === 'metric4' && (
+          <AccuracyView
+            initialResult={accuracyResult}
+            onResultUpdated={(res) => {
+              setAccuracyResult(res);
+              loadOverview();
+            }}
           />
         )}
       </main>
 
-      <footer className="border-t border-gray-900 bg-[#070a10] py-4 text-center text-xs text-gray-500 font-mono">
-        FluidX3D Fan Simulation Test Harness & Performance Analyzer • Parallel Architecture and GPU Programming (PAGP)
+      <footer className="border-t border-slate-900 bg-[#06080f] py-4 text-center text-xs text-slate-500 font-mono">
+        AutoTune-FX: Automated GPU Performance Optimization & Analysis System • Parallel & GPU Programming (PAGP) Capstone
       </footer>
     </div>
   );

@@ -1,12 +1,16 @@
 @echo off
 setlocal enabledelayedexpansion
 
-title FluidX3D Fan Simulation Test Harness
+title AutoTune-FX: Automated GPU Performance Optimization System
 
 echo ===============================================================================
-echo   FluidX3D Fan Simulation Test Harness and Parallel Performance Analyzer
+echo   AutoTune-FX: Automated GPU Performance Optimization & Analysis System
+echo   Parallel & GPU Programming (PAGP) Capstone Project
 echo ===============================================================================
 echo.
+
+:: Ensure MinGW64 is in PATH for any native compilation
+set "PATH=C:\Users\rishi\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin;%PATH%"
 
 :: 1. Verify Python installation
 where python >nul 2>&1
@@ -40,14 +44,14 @@ if not exist "%~dp0harness\frontend\dist\index.html" (
         echo [WARNING] npm was not found. Frontend may need to be built manually.
     )
 ) else (
-    echo [INFO] Frontend bundle ready.
+    echo [INFO] Frontend production bundle ready.
 )
 
 :: 4. Launch web server and browser
 echo [3/3] Starting web server on http://localhost:8000 ...
 echo.
 echo ===============================================================================
-echo   DASHBOARD READY AT: http://localhost:8000
+echo   AUTOTUNE-FX READY AT: http://localhost:8000
 echo   Press Ctrl+C in this terminal window to stop the server.
 echo ===============================================================================
 echo.
