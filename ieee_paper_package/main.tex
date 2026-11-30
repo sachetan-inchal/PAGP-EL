@@ -45,7 +45,7 @@ Bengaluru, India \\
 \begin{abstract}
 High-performance Computational Fluid Dynamics (CFD) serves as an essential computational foundation across aerospace propulsion, turbomachinery aerodynamics, and electronic thermal cooling. Conventional numerical CFD approaches that discretize the non-linear continuum Navier-Stokes equations via Finite Volume Methods (FVM) or Finite Element Methods (FEM) encounter fundamental scaling ceilings when ported to massively parallel Graphics Processing Units (GPUs). These scaling bottlenecks arise primarily from non-linear pressure-velocity Poisson systems that mandate iterative linear algebra solvers, global memory synchronization barriers, and irregular non-local communications. While the Lattice Boltzmann Method (LBM) provides an inherently parallel mesoscopic alternative based on local collision and uniform advection dynamics, achieving optimal computational throughput on commodity and heterogeneous GPUs remains challenging. Real-world implementations suffer from severe memory-bandwidth saturation ($152$~bytes per spatial node update in standard D3Q19 single precision), thread block/work-group occupancy mismatches across heterogeneous compute architectures, and unvalidated numerical precision truncation. 
 
-In this paper, we introduce \textbf{AutoTune-FX}, an autonomous, hardware-aware optimization and empirical analysis framework coupled with an interactive 3D Lattice Boltzmann aerodynamics simulation engine (\textit{FluidX3D}). AutoTune-FX introduces four primary contributions: (1) direct, zero-hardcoding OpenCL hardware discovery and nanosecond-resolution event profiling that systematically decomposes pipeline latency, isolating local memory streaming as the dominant performance hotspot ($>91.5\%$ of execution time); (2) an automated empirical work-group parameter sweep ($W_G \in [32, 512]$) that maximizes hardware warp/wavefront execution occupancy; (3) an analytical pre-allocation memory advisor modeling IEEE-754 single-precision (FP32) versus native and emulated half-precision (FP16S/FP16C) formats, achieving a verified $40.9\%$ global VRAM footprint reduction without buffer oversubscription; and (4) an empirical validation pipeline verifying physical field stability (Mean Absolute Error $\text{MAE} \approx 2 \times 10^{-5}$ and relative velocity error $\approx 0.022\%$) against analytical baselines, integrated with an empirical formulation of Amdahl's Law confirming asymptotic speedup bounds ($S_{\max} \approx 22.2\times$, parallel fraction $p = 95.5\%$). We demonstrate the complete system on complex 3D turbomachinery CAD models (an 11-blade centrifugal radial blower and a 6-blade axial propeller), providing real-time multi-metric parameter synchronization and interactive frame scrubbing.
+In this paper, we introduce \textbf{AutoTune-FX}, an autonomous, hardware-aware optimization and empirical analysis framework coupled with an interactive 3D Lattice Boltzmann aerodynamics simulation engine (\textit{FluidX3D}). AutoTune-FX introduces four primary contributions: (1) direct, zero-hardcoding OpenCL hardware discovery and nanosecond-resolution event profiling that systematically decomposes pipeline latency, isolating local memory streaming as the dominant performance hotspot ($>95.3\%$ of execution time); (2) an automated empirical work-group parameter sweep ($W_G \in [32, 512]$) that maximizes hardware warp/wavefront execution occupancy; (3) an analytical pre-allocation memory advisor modeling IEEE-754 single-precision (FP32) versus native and emulated half-precision (FP16S/FP16C) formats, achieving a verified $40.9\%$ global VRAM footprint reduction without buffer oversubscription; and (4) an empirical validation pipeline verifying physical field stability (Mean Absolute Error $\text{MAE} \approx 2 \times 10^{-5}$ and relative velocity error $\approx 0.022\%$) against analytical baselines, integrated with an empirical formulation of Amdahl's Law confirming asymptotic speedup bounds ($S_{\max} \approx 22.2\times$, parallel fraction $p = 95.5\%$). We demonstrate the complete system on complex 3D turbomachinery CAD models (an 11-blade centrifugal radial blower and a 6-blade axial propeller), providing real-time multi-metric parameter synchronization and interactive frame scrubbing.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -73,7 +73,7 @@ Despite these theoretical advantages, real-world LBM deployments on commodity an
 To overcome these barriers, this paper presents \textbf{AutoTune-FX}, an autonomous, hardware-aware optimization and empirical analysis framework coupled with an interactive 3D LBM fluid simulation engine (\textit{FluidX3D}). AutoTune-FX establishes five primary contributions:
 \begin{enumerate}
     \item \textbf{Zero-Hardcoding OpenCL Hardware Discovery:} Direct ctypes Foreign Function Interface (FFI) bindings to OpenCL runtime libraries that discover global memory limits, compute unit counts, and maximum work-group sizes without vendor hardcoding.
-    \item \textbf{Nanosecond Event-Level Bottleneck Profiling:} High-resolution hardware profiling that isolates \texttt{kernel\_stream\_collide} as the dominant $91.55\%$ execution hotspot while quantifying host queue latency.
+    \item \textbf{Nanosecond Event-Level Bottleneck Profiling:} High-resolution hardware profiling that isolates \texttt{kernel\_stream\_collide} as the dominant $95.31\%$ execution hotspot while quantifying host queue latency.
     \item \textbf{Automated Multi-Pass Work-Group Tuning:} Live empirical sweeps across legal block sizes ($W_G \in [32, 512]$) to optimize SIMD lane occupancy.
     \item \textbf{Analytical Memory Advisory \& Precision Modeling:} Mathematical pre-allocation projections for FP32, FP16S, and FP16C formats, achieving verified $40.9\%$ VRAM savings.
     \item \textbf{Physical Accuracy Verification \& Amdahl's Law Scaling:} Quantitative benchmarking of Mean Absolute Error (MAE) and relative velocity error against ground-truth baselines, coupled with an empirical Amdahl's Law formulation confirming asymptotic speedup limits ($S_{\max} \approx 22.2\times$).
@@ -124,86 +124,148 @@ Interactive Visualization & Heavy external exports (ParaView / EnSight) & Headle
 \label{fig:arch}
 \end{figure*}
 
-\section{Proposed Methodology}
+\section{Proposed Methodology and Mathematical Expressions}
 
-\subsection{LBM Mathematical Model}
-In the D3Q19 lattice (3 spatial dimensions, 19 discrete velocity vectors), the velocities $\mathbf{e}_i$ are:
+\subsection{LBM Kinetic Theory and Discrete Velocity Sets}
+In kinetic statistical mechanics, the state of a fluid is described by the continuous Boltzmann transport equation with the Bhatnagar-Gross-Krook (BGK) relaxation operator \cite{bhatnagar1954model}:
+\begin{equation}
+\frac{\partial f}{\partial t} + \boldsymbol{\xi} \cdot \nabla f + \mathbf{F} \cdot \nabla_{\boldsymbol{\xi}} f = -\frac{1}{\tau_0} \left[ f - f^{\text{eq}} \right]
+\label{eq:boltzmann}
+\end{equation}
+where $f(\mathbf{x}, \boldsymbol{\xi}, t)$ is the single-particle velocity distribution function, $\boldsymbol{\xi}$ is microscopic particle velocity, $\mathbf{F}$ is external body force per unit mass, $\tau_0$ is the relaxation time, and $f^{\text{eq}}$ is the continuous Maxwell-Boltzmann equilibrium distribution.
+
+Discretizing velocity space $\boldsymbol{\xi}$ into a finite set of discrete vectors $\{\mathbf{e}_i\}_{i=0}^{Q-1}$ yields the lattice formulation. In the standard D3Q19 model (3 dimensions, 19 discrete velocities), the velocities are:
 \begin{equation}
 \mathbf{e}_i = c \cdot \begin{cases}
 (0, 0, 0), & i = 0 \\
 (\pm 1, 0, 0), (0, \pm 1, 0), (0, 0, \pm 1), & i = 1 \dots 6 \\
 (\pm 1, \pm 1, 0), (\pm 1, 0, \pm 1), (0, \pm 1, \pm 1), & i = 7 \dots 18
 \end{cases}
+\label{eq:velocities}
 \end{equation}
-where $c = \Delta x / \Delta t = 1$ in lattice units and the lattice sound speed is $c_s = 1/\sqrt{3}$.
+where $c = \Delta x / \Delta t = 1$ in lattice units and the non-dimensional lattice speed of sound is $c_s = 1/\sqrt{3}$.
 
-The corresponding lattice weighting coefficients $w_i$ are:
+The corresponding lattice weighting coefficients $w_i$, derived through Hermite polynomial Gauss-Hermite quadrature, are:
 \begin{equation}
 w_i = \begin{cases}
 1/3, & i = 0 \\
 1/18, & i = 1 \dots 6 \\
 1/36, & i = 7 \dots 18
 \end{cases}
+\label{eq:weights}
+\end{equation}
+satisfying the velocity moment symmetry conditions:
+\begin{equation}
+\sum_{i=0}^{18} w_i = 1, \quad \sum_{i=0}^{18} w_i e_{i\alpha} e_{i\beta} = c_s^2 \delta_{\alpha\beta}
 \end{equation}
 
-Macroscopic density $\rho$ and velocity vector $\mathbf{u} = (u_x, u_y, u_z)$ are evaluated as moments of the distribution functions:
+\subsection{Macroscopic Moments and Equilibrium Distribution}
+The macroscopic fluid density $\rho(\mathbf{x}, t)$, momentum density $\mathbf{j}(\mathbf{x}, t)$, and velocity $\mathbf{u}(\mathbf{x}, t)$ are calculated as discrete moments:
 \begin{equation}
 \rho(\mathbf{x}, t) = \sum_{i=0}^{18} f_i(\mathbf{x}, t)
+\label{eq:density}
 \end{equation}
 \begin{equation}
-\mathbf{u}(\mathbf{x}, t) = \frac{1}{\rho(\mathbf{x}, t)} \sum_{i=0}^{18} f_i(\mathbf{x}, t) \mathbf{e}_i
+\rho \mathbf{u}(\mathbf{x}, t) = \sum_{i=0}^{18} f_i(\mathbf{x}, t) \mathbf{e}_i \implies \mathbf{u}(\mathbf{x}, t) = \frac{1}{\rho} \sum_{i=0}^{18} f_i(\mathbf{x}, t) \mathbf{e}_i
+\label{eq:velocity}
 \end{equation}
 
-The local Maxwell-Boltzmann equilibrium distribution $f_i^{\text{eq}}$ is derived through Taylor expansion:
+The second-order discrete Maxwellian equilibrium distribution $f_i^{\text{eq}}(\rho, \mathbf{u})$ is formulated as:
 \begin{equation}
 f_i^{\text{eq}}(\rho, \mathbf{u}) = w_i \rho \left[ 1 + \frac{\mathbf{e}_i \cdot \mathbf{u}}{c_s^2} + \frac{(\mathbf{e}_i \cdot \mathbf{u})^2}{2 c_s^4} - \frac{\mathbf{u} \cdot \mathbf{u}}{2 c_s^2} \right]
+\label{eq:feq_general}
 \end{equation}
 Substituting $c_s^2 = 1/3$:
 \begin{equation}
 f_i^{\text{eq}}(\rho, \mathbf{u}) = w_i \rho \left[ 1 + 3 (\mathbf{e}_i \cdot \mathbf{u}) + \frac{9}{2} (\mathbf{e}_i \cdot \mathbf{u})^2 - \frac{3}{2} (\mathbf{u} \cdot \mathbf{u}) \right]
+\label{eq:feq_evaluated}
 \end{equation}
 
-The discrete BGK single-relaxation-time evolution equation is:
+\subsection{BGK Collision and Viscous Relaxation}
+The discrete single-relaxation-time BGK evolution equation with time step $\Delta t = 1$ is:
 \begin{equation}
-f_i(\mathbf{x} + \mathbf{e}_i \Delta t, t + \Delta t) = f_i(\mathbf{x}, t) - \frac{1}{\tau} \left[ f_i(\mathbf{x}, t) - f_i^{\text{eq}}(\mathbf{x}, t) \right]
+f_i(\mathbf{x} + \mathbf{e}_i \Delta t, t + \Delta t) - f_i(\mathbf{x}, t) = -\frac{1}{\tau} \left[ f_i(\mathbf{x}, t) - f_i^{\text{eq}}(\mathbf{x}, t) \right]
+\label{eq:bgk}
 \end{equation}
-where physical kinematic viscosity $\nu$ relates to non-dimensional relaxation time $\tau$ by:
+Applying the multiscale Chapman-Enskog asymptotic expansion:
+\begin{equation}
+f_i = f_i^{(0)} + \epsilon f_i^{(1)} + \epsilon^2 f_i^{(2)} + \mathcal{O}(\epsilon^3)
+\end{equation}
+the physical kinematic shear viscosity $\nu$ relates to the non-dimensional relaxation parameter $\tau$ by:
 \begin{equation}
 \nu = c_s^2 \left( \tau - \frac{1}{2} \right) \Delta t = \frac{1}{3} \left( \tau - \frac{1}{2} \right)
+\label{eq:viscosity}
 \end{equation}
-and the relaxation frequency is $\omega = 1/\tau$.
+The relaxation frequency is $\omega = 1/\tau \in (0, 2)$, where $\tau > 0.5$ is strictly mandated for numerical stability. The macroscopic fluid pressure is linearly governed by the ideal gas equation of state:
+\begin{equation}
+p(\mathbf{x}, t) = c_s^2 \rho(\mathbf{x}, t) = \frac{1}{3} \rho(\mathbf{x}, t)
+\label{eq:pressure}
+\end{equation}
 
-\subsection{Amdahl's Law Scaling Model}
-Amdahl's Law \cite{amdahl1967validity} defines the theoretical speedup achievable by accelerating a program on $N$ parallel processing cores or compute units. Let total single-processor serial runtime be normalized to $1$:
+\subsection{Reynolds Number and Turbomachinery Physics}
+In aerodynamic turbomachinery simulations, flow characteristics are governed by the non-dimensional Reynolds number $\text{Re}$:
+\begin{equation}
+\text{Re} = \frac{U_{\text{char}} L_{\text{char}}}{\nu} = \frac{U_{\text{char}} L_{\text{char}}}{\frac{1}{3} (\tau - 0.5)}
+\label{eq:reynolds}
+\end{equation}
+where $U_{\text{char}}$ is the maximum tip velocity of the fan blade and $L_{\text{char}}$ is the rotor diameter. In lattice units, the Mach number constraint must be maintained:
+\begin{equation}
+\text{Ma} = \frac{U_{\text{char}}}{c_s} = \sqrt{3} U_{\text{char}} \ll 1 \quad (\text{typically } U_{\text{char}} \le 0.1)
+\label{eq:mach}
+\end{equation}
+to minimize compressibility errors in the weakly compressible LBM formulation.
+
+\subsection{Half-Way Bounce-Back Boundary Formulation}
+At solid wall boundaries and immersed turbomachinery impeller surfaces, the no-slip condition is enforced via the half-way bounce-back scheme. For a solid boundary located at $\mathbf{x}_w = \mathbf{x} + \frac{1}{2} \mathbf{e}_i \Delta t$:
+\begin{equation}
+f_{\bar{i}}(\mathbf{x}, t + \Delta t) = f_i^*(\mathbf{x}, t) - 2 w_i \rho_w \frac{\mathbf{e}_i \cdot \mathbf{u}_w}{c_s^2}
+\label{eq:bounce_back}
+\end{equation}
+where $\bar{i}$ denotes the inverse discrete direction ($\mathbf{e}_{\bar{i}} = -\mathbf{e}_i$), $f_i^*$ is the post-collision distribution, and $\mathbf{u}_w$ is the wall velocity ($\mathbf{u}_w = 0$ for stationary walls, or $\mathbf{u}_w = \boldsymbol{\Omega} \times \mathbf{r}$ for rotating impellers).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/methodology_flowchart.jpg}
+\caption{AutoTune-FX Operational Methodology Flowchart: Systematic end-to-end pipeline executing hardware discovery, CAD voxelization, analytical VRAM modeling, automated work-group sweeping, nanosecond event profiling, and real-time physical error verification.}
+\label{fig:flowchart}
+\end{figure*}
+
+\subsection{Amdahl's Law Scaling Derivation}
+Amdahl's Law \cite{amdahl1967validity} establishes the theoretical performance acceleration limit for parallel programs. Let total single-execution-unit runtime be normalized to:
 \begin{equation}
 T(1) = s + p = 1
+\label{eq:amdahl_base}
 \end{equation}
-where $s$ is the inherently sequential execution fraction and $p = 1 - s$ is the parallelizable fraction. When accelerated across $N$ parallel execution units:
+where $s \in [0, 1]$ represents the sequential portion and $p = 1 - s$ represents the parallelizable portion. Executing across $N$ parallel execution units (compute units):
 \begin{equation}
 T(N) = s + \frac{p}{N}
+\label{eq:amdahl_tn}
 \end{equation}
-The overall speedup factor $S(N)$ is given by:
+The theoretical speedup $S(N)$ is given by:
 \begin{equation}
-S(N) = \frac{T(1)}{T(N)} = \frac{1}{(1 - p) + \frac{p}{N}}
+S(N) = \frac{T(1)}{T(N)} = \frac{1}{(1 - p) + \frac{p}{N}} = \frac{1}{s + \frac{1 - s}{N}}
+\label{eq:amdahl_sn}
 \end{equation}
-As the number of parallel units approaches infinity ($N \to \infty$):
+As $N \to \infty$, the asymptotic upper bound is strictly governed by the sequential fraction:
 \begin{equation}
 S_{\max} = \lim_{N \to \infty} S(N) = \frac{1}{1 - p} = \frac{1}{s}
+\label{eq:amdahl_smax}
 \end{equation}
-Parallel efficiency $E(N)$ is formulated as:
+The parallel execution efficiency $E(N)$ is:
 \begin{equation}
 E(N) = \frac{S(N)}{N} = \frac{1}{N(1 - p) + p}
+\label{eq:amdahl_en}
 \end{equation}
 
-In our OpenCL LBM implementation:
+In AutoTune-FX:
 \begin{itemize}
-    \item \textbf{Parallel Fraction ($p \approx 95.5\%$):} Corresponds to spatial lattice streaming and collision across all spatial grid cells performed by \texttt{kernel\_stream\_collide}.
-    \item \textbf{Sequential Fraction ($s \approx 4.5\%$):} Comprises host buffer allocation, OpenCL command queue enqueue latency, barrier synchronizations, and device-to-host readbacks.
+    \item \textbf{Parallel Fraction ($p \approx 95.5\%$):} Governed by cell-independent streaming and collision within \texttt{kernel\_stream\_collide}.
+    \item \textbf{Sequential Fraction ($s \approx 4.5\%$):} Comprises PCIe enqueue latency, host buffer management, and barrier synchronization.
     \item \textbf{Theoretical Upper Bound:} $S_{\max} = 1 / 0.045 \approx 22.22\times$.
 \end{itemize}
 
 \subsection{Algorithmic Formulation: Fused Stream-and-Collide}
-Algorithm \ref{alg:lbm} details the OpenCL C fused pull-stream-collide kernel. By pulling distributions from upstream neighbors rather than pushing them downstream, memory writes are strictly coalesced to the calling thread's coordinate, eliminating data races without global synchronization.
+Algorithm \ref{alg:lbm} details the OpenCL C fused pull-stream-collide kernel. Pulling distributions from upstream neighbors enables coalesced memory writes to the calling thread's spatial coordinate, eliminating write conflicts and global synchronization.
 
 \begin{algorithm}[t]
 \caption{Fused Pull-Stream-Collide LBM (D3Q19 BGK)}
@@ -248,56 +310,88 @@ Algorithm \ref{alg:lbm} details the OpenCL C fused pull-stream-collide kernel. B
 \end{algorithm}
 
 \subsection{The 4 Optimization Metrics Formulations}
-AutoTune-FX formalizes four evaluation metrics:
+AutoTune-FX formalizes four quantitative metrics:
 
-\subsubsection{Metric 1: Kernel Hotspot Percentage}
-Utilizes OpenCL hardware event profiling timers (\texttt{CL\_QUEUE\_PROFILING\_ENABLE}):
+\subsubsection{Metric 1: Work-Group Occupancy \& Execution Latency}
+Let $T_{\text{avg}}(W_G)$ denote average execution time across $K$ benchmark passes:
 \begin{equation}
-T_{\text{kernel}} = \frac{t_{\text{END}} - t_{\text{START}}}{10^6}\quad (\text{ms})
+T_{\text{avg}}(W_G) = \frac{1}{K} \sum_{k=1}^K T_k(W_G)
+\label{eq:m1_tavg}
 \end{equation}
 \begin{equation}
-T_{\text{enqueue}} = \frac{t_{\text{START}} - t_{\text{QUEUED}}}{10^6}\quad (\text{ms})
+\sigma_{W_G} = \sqrt{\frac{1}{K-1} \sum_{k=1}^K \left[ T_k(W_G) - T_{\text{avg}}(W_G) \right]^2}
+\label{eq:m1_std}
 \end{equation}
-\begin{equation}
-\text{Hotspot } \% = \left( \frac{T_{\text{kernel}}}{\sum_{k} T_k} \right) \times 100\%
-\end{equation}
-
-\subsubsection{Metric 2: Work-Group Speedup Ratio}
+The speedup ratio relative to the standard baseline block size ($W_G = 64$) is:
 \begin{equation}
 \text{Speedup}_{W_G} = \frac{T_{\text{avg}}(W_G = 64)}{T_{\text{avg}}(W_G)}
+\label{eq:m1_speedup}
 \end{equation}
 \begin{equation}
-\text{Performance Gain } \% = \left( \frac{T_{\text{avg}}(64) - T_{\text{avg}}(W_G)}{T_{\text{avg}}(64)} \right) \times 100\%
+\Delta \text{Perf } \% = \left( \frac{T_{\text{avg}}(64) - T_{\text{avg}}(W_G)}{T_{\text{avg}}(64)} \right) \times 100\%
+\label{eq:m1_delta}
 \end{equation}
 
-\subsubsection{Metric 3: Memory Footprint Estimation}
+\subsubsection{Metric 2: Analytical VRAM Pre-Allocation Modeling}
+Total active 3D lattice cells are:
 \begin{equation}
 N_{\text{cells}} = N_x \times N_y \times N_z
+\label{eq:ncells}
 \end{equation}
+The analytical memory requirement for double-buffered D3Q19 storage is:
 \begin{equation}
-\text{VRAM}_{\text{D3Q19}} = \frac{N_{\text{cells}} \cdot \left[ 19 \cdot \text{sizeof(Type)} \cdot 2 + \text{Flags} + \text{Fields} \right]}{1024^2}\text{ (MB)}
+\text{VRAM}_{\text{D3Q19}} = \frac{N_{\text{cells}} \cdot \left[ 19 \cdot S_{\text{float}} \cdot 2 + S_{\text{flags}} + S_{\text{fields}} \right]}{1024^2}\text{ (MB)}
+\label{eq:vram}
 \end{equation}
+where:
 \begin{itemize}
-    \item For FP32: $\text{sizeof(Type)} = 4$~bytes $\implies 152$~bytes/cell (populations).
-    \item For FP16S: $\text{sizeof(Type)} = 2$~bytes $\implies 76$~bytes/cell (populations).
-    \item Theoretical VRAM compression savings:
+    \item $S_{\text{float}} = 4$~bytes for FP32 $\implies 152$~B/cell (populations) $+$ $1$~B flag $+$ $16$~B fields $= 169$~B total.
+    \item $S_{\text{float}} = 2$~bytes for FP16S/FP16C $\implies 76$~B/cell (populations) $+$ $1$~B flag $+$ $16$~B fields $= 93$~B total.
 \end{itemize}
+Theoretical memory footprint compression is:
 \begin{equation}
-\text{VRAM Savings } \% = \left( 1 - \frac{\text{VRAM}_{\text{FP16}}}{\text{VRAM}_{\text{FP32}}} \right) \times 100\% \approx 40.9\%
+\text{VRAM Saving } \% = \left( 1 - \frac{\text{VRAM}_{\text{FP16}}}{\text{VRAM}_{\text{FP32}}} \right) \times 100\% \approx 40.9\%
+\label{eq:vram_savings}
+\end{equation}
+The memory safety validation condition verifies that the largest allocated buffer $B_{\max}$ and total VRAM fit within physical device capabilities:
+\begin{equation}
+B_{\max} \le \text{CL\_DEVICE\_MAX\_MEM\_ALLOC\_SIZE}
+\end{equation}
+\begin{equation}
+\text{VRAM}_{\text{Total}} \le \text{CL\_DEVICE\_GLOBAL\_MEM\_SIZE}
+\end{equation}
+
+\subsubsection{Metric 3: Nanosecond Profiling \& Bottleneck Isolation}
+Leveraging hardware timer registers via \texttt{CL\_QUEUE\_PROFILING\_ENABLE}:
+\begin{equation}
+T_{\text{kernel}} = \frac{t_{\text{CL\_PROFILING\_COMMAND\_END}} - t_{\text{CL\_PROFILING\_COMMAND\_START}}}{10^6}\text{ (ms)}
+\label{eq:tkernel}
+\end{equation}
+\begin{equation}
+T_{\text{enqueue}} = \frac{t_{\text{CL\_PROFILING\_COMMAND\_START}} - t_{\text{CL\_PROFILING\_COMMAND\_QUEUED}}}{10^6}\text{ (ms)}
+\label{eq:tenqueue}
+\end{equation}
+The kernel hotspot contribution percentage is:
+\begin{equation}
+\text{Hotspot } \% = \left( \frac{T_{\text{kernel}}}{\sum_{m=1}^M T_{\text{kernel}, m}} \right) \times 100\%
+\label{eq:hotspot}
 \end{equation}
 
 \subsubsection{Metric 4: Numerical Error and CFD Throughput}
-Mean Absolute Error (MAE):
+Mean Absolute Error (MAE) across all spatial lattice sites $M$:
 \begin{equation}
 \text{MAE} = \frac{1}{M} \sum_{j=1}^{M} |\mathbf{u}_{\text{FP32}}(j) - \mathbf{u}_{\text{FP16S}}(j)|
+\label{eq:mae}
 \end{equation}
-Relative Error Percentage:
+Normalized relative error percentage:
 \begin{equation}
 \text{Relative Error } \% = \frac{1}{M} \sum_{j=1}^{M} \left( \frac{|\mathbf{u}_{\text{FP32}}(j) - \mathbf{u}_{\text{FP16S}}(j)|}{|\mathbf{u}_{\text{FP32}}(j)| + \epsilon} \right) \times 100\%
+\label{eq:rel_error}
 \end{equation}
-Simulation Throughput in Millions of Lattice Site Updates Per Second:
+where $\epsilon = 10^{-7}$ prevents division by zero in stagnant flow zones. Simulation throughput in Millions of Lattice Site Updates Per Second (MLUPS):
 \begin{equation}
 \text{MLUPS} = \frac{N_{\text{cells}} \times \text{Timesteps}}{T_{\text{execution (seconds)}} \times 10^6}
+\label{eq:mlups}
 \end{equation}
 
 \section{System Implementation}
@@ -386,11 +480,32 @@ Metric 4 & Amdahl Parallel Fraction & $p = 95.5\%, s = 4.5\%$ & $S_{\max} = 22.2
 \subsection{Metric 1: Bottleneck Profiling Observations}
 Event-level profiling confirmed that \texttt{kernel\_stream\_collide} consumed $25.4293$~ms ($95.31\%$) of total GPU time across 10 iterations, while \texttt{kernel\_initialize} took $0.6899$~ms ($2.59\%$), \texttt{kernel\_update\_fields} took $0.5212$~ms ($1.95\%$), and device-to-host readbacks took $0.0413$~ms ($0.15\%$). CPU enqueue overheads averaged $1.81$~ms. This confirms that memory-streaming bandwidth is the governing bottleneck.
 
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.48\textwidth]{figures/metric3_kernel_bottleneck.jpg}
+\caption{Metric 3 Profiler: Kernel execution breakdown confirming \texttt{kernel\_stream\_collide} consumes $95.31\%$ of total GPU execution runtime.}
+\label{fig:m3_profiler}
+\end{figure}
+
 \subsection{Metric 2: Work-Group Occupancy Sweep}
-Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 32$ achieved the lowest execution time ($5.1385$~ms, $63.77$~MLUPS), outperforming the default $W_G = 64$ baseline ($5.1735$~ms, $63.34$~MLUPS). Thread blocks of size 512 exhibited slight degradation ($5.2882$~ms) due to subslice register pressure and reduced active warps.
+Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 32$ achieved the lowest execution time ($5.1385$~ms, $63.77$~MLUPS), outperforming the default $W_G = 64$ baseline ($5.1735$~ms, $63.34$~MLUPS). Thread blocks of size 512 exhibited slight degradation ($5.2882$~ms) due to subslice register pressure and reduced active warps, as visualized in Fig. \ref{fig:m1_sweep}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.48\textwidth]{figures/metric1_workgroup_tuning.jpg}
+\caption{Metric 1 Sweep: Empirical execution time across legal work-group sizes ($W_G \in [32, 512]$) identifying $W_G = 32$ as optimal.}
+\label{fig:m1_sweep}
+\end{figure}
 
 \subsection{Metric 3: Analytical VRAM and Precision Compression}
-On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~MB VRAM ($5.7\%$ of total device memory). Storing populations in FP16S reduced footprint to $110.0$~MB ($3.4\%$ VRAM), saving $40.9\%$ VRAM and doubling maximum addressable grid resolution.
+On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~MB VRAM ($5.7\%$ of total device memory). Storing populations in FP16S reduced footprint to $110.0$~MB ($3.4\%$ VRAM), saving $40.9\%$ VRAM and doubling maximum addressable grid resolution. Fig. \ref{fig:m2_advisor} presents the analytical memory comparison matrix.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.48\textwidth]{figures/metric2_vram_advisor.jpg}
+\caption{Metric 2 Memory Advisor: Footprint modeling for FP32 vs. FP16S/FP16C, validating $40.9\%$ VRAM reduction and buffer safety.}
+\label{fig:m2_advisor}
+\end{figure}
 
 \subsection{Metric 4: Physical Error and Amdahl's Law Validation}
 Fig. \ref{fig:metric4} illustrates Metric 4 evaluation. Comparing FP32 ground truth against FP16S yielded a Mean Absolute Error of $2 \times 10^{-5}$ and a relative velocity error of $0.0223\%$, safely within the $0.5\%$ engineering tolerance threshold. Throughput increased from 58.09 MLUPS (FP32) to 77.49 MLUPS (FP16S), yielding a measured $1.3339\times$ speedup.
