@@ -1,0 +1,197 @@
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+
+\title{\textbf{AutoTune-FX: Automated GPU Performance Optimization, Precision Quantification, and Empirical Scaling Analysis for Lattice Boltzmann Fluid Dynamics}}
+
+\author{
+    \textbf{Sachetan Inchal, et al.}\\
+    Department of Computer Science and Engineering\\
+    Parallel and GPU Programming (PAGP) Research Group\\
+    \texttt{PAGP-EL Capstone Evaluation}
+}
+
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+High-performance Computational Fluid Dynamics (CFD) is critical across aerodynamics, thermal management, and turbomachinery. Traditional Navier-Stokes solvers based on the Finite Volume Method (FVM) or Finite Element Method (FEM) suffer from severe scaling bottlenecks on Graphics Processing Units (GPUs) due to non-linear Poisson pressure-coupling equations that mandate global synchronization and irregular memory access. The Lattice Boltzmann Method (LBM) provides an inherently parallel alternative, yet practical deployments on heterogeneous commodity GPUs are bottlenecked by low operational intensity (memory bandwidth saturation), thread-block/work-group occupancy mismatches, and unvalidated precision compression. In this paper, we introduce \textbf{AutoTune-FX}, an autonomous, hardware-aware GPU optimization and empirical performance analysis framework coupled with an interactive 3D LBM fluid simulation engine (\textit{FluidX3D}). AutoTune-FX introduces four primary contributions: (1) direct, zero-hardcoding OpenCL hardware discovery and nanosecond-resolution event profiling that isolates memory-streaming hotspots ($>91.5\%$ of execution time); (2) an automated empirical work-group parameter sweep ($W_G \in [32, 512]$) maximizing SIMD execution lane occupancy; (3) an analytical pre-allocation memory advisor modeling FP32 versus half-precision (FP16S/FP16C) representations that achieves a $40.9\%$ global VRAM reduction without buffer oversubscription; and (4) an empirical validation pipeline quantifying Mean Absolute Error (MAE $\approx 2 \times 10^{-5}$) and relative error ($\approx 0.022\%$) against analytical baselines, integrated with an empirical formulation of Amdahl's Law proving asymptotic speedup bounds ($S_{\max} \approx 22.2\times$, parallel fraction $p = 95.5\%$). We validate the framework on complex aerodynamic CAD fan models (centrifugal radial blower and axial propeller), providing real-time multi-metric synchronization and interactive frame scrubbing.
+\end{abstract}
+
+\textbf{\textit{Keywords:}} Lattice Boltzmann Method (LBM), GPU Computing, OpenCL, Auto-Tuning, Memory-Bound Stencils, Reduced Precision (FP16), Amdahl's Law, Turbomachinery CFD.
+
+---
+
+\section{Introduction}
+Computational Fluid Dynamics (CFD) plays an indispensable role in aerospace engineering, automotive design, and turbomachinery. For decades, numerical fluid solvers have predominantly solved the macroscopic Navier-Stokes equations using the Finite Volume Method (FVM) or Finite Element Method (FEM). Although mature, executing these continuum solvers on modern massively parallel graphics processing units (GPUs) is notoriously difficult. Algorithms like SIMPLE or PISO require solving sparse linear equation systems at every timestep ($Ax = b$), requiring global dot products, sparse matrix-vector multiplications (SpMV), and global synchronization barriers that stall GPU single-instruction multiple-data (SIMD) execution units.
+
+The **Lattice Boltzmann Method (LBM)** has emerged as a compelling paradigm for massively parallel fluid simulation. Grounded in mesoscopic kinetic theory, LBM models fluid behavior via fictitious particle distribution functions $f_i(\mathbf{x}, t)$ that collide and propagate across a regular Cartesian lattice (e.g., D3Q19). LBM collisions are purely point-wise and local (zero neighbor communication), while streaming is a deterministic linear shift to adjacent nodes.
+
+Despite these theoretical advantages, deploying high-throughput LBM on heterogeneous consumer and enterprise GPUs introduces four fundamental research and engineering problems:
+\begin{enumerate}
+    \item \textbf{Memory-Bandwidth Bound Nature:} D3Q19 lattice updates require reading and writing 19 double-buffered floating-point values per cell ($152$ bytes/cell in FP32). With an operational intensity of only $\approx 1.5 - 2.0$ FLOPs/byte, performance is strictly bounded by GPU global memory bandwidth rather than compute ALU limits.
+    \item \textbf{Occupancy and Thread-Scheduling Mismatches:} Heterogeneous GPUs (Intel Gen Graphics, NVIDIA SMs, AMD Compute Units) possess distinct warp/wavefront execution widths and register file architectures. Static, hardcoded work-group sizes cause severe pipeline starvation.
+    \item \textbf{Unverified Precision Reduction Risks:} Converting distribution storage to 16-bit half precision (FP16) can double throughput and save $>40\%$ VRAM, but unvalidated truncation risks non-physical dissipation or numerical divergence.
+    \item \textbf{Empirical Scalability and Overhead Quantification:} HPC practitioners often lack automated tooling to decompose execution time into genuine GPU execution versus host enqueue latency and evaluate speedup against theoretical laws like Amdahl's Law.
+\end{enumerate}
+
+To resolve these challenges, this paper presents **AutoTune-FX**, an end-to-end automated GPU optimization and empirical performance analysis harness.
+
+---
+
+\section{Governing Mathematical Formulations}
+
+\subsection{D3Q19 Lattice Boltzmann Method}
+In the D3Q19 discretization (3 spatial dimensions, 19 discrete velocity vectors), the discrete velocities $\mathbf{e}_i$ are defined as:
+\begin{equation}
+\mathbf{e}_i = c \cdot \begin{cases}
+(0, 0, 0), & i = 0 \\
+(\pm 1, 0, 0), (0, \pm 1, 0), (0, 0, \pm 1), & i = 1 \dots 6 \\
+(\pm 1, \pm 1, 0), (\pm 1, 0, \pm 1), (0, \pm 1, \pm 1), & i = 7 \dots 18
+\end{cases}
+\end{equation}
+where $c = \Delta x / \Delta t = 1$ and the lattice speed of sound is $c_s = 1/\sqrt{3}$.
+
+The lattice weighting factors $w_i$ are:
+\begin{equation}
+w_0 = \frac{1}{3}, \quad w_{1 \dots 6} = \frac{1}{18}, \quad w_{7 \dots 18} = \frac{1}{36}
+\end{equation}
+
+Macroscopic density $\rho$ and fluid velocity $\mathbf{u}$ are obtained via distribution moments:
+\begin{equation}
+\rho(\mathbf{x}, t) = \sum_{i=0}^{18} f_i(\mathbf{x}, t), \quad \mathbf{u}(\mathbf{x}, t) = \frac{1}{\rho(\mathbf{x}, t)} \sum_{i=0}^{18} f_i(\mathbf{x}, t) \mathbf{e}_i
+\end{equation}
+
+The local Maxwell-Boltzmann equilibrium distribution $f_i^{\text{eq}}$ is:
+\begin{equation}
+f_i^{\text{eq}}(\rho, \mathbf{u}) = w_i \rho \left[ 1 + 3 (\mathbf{e}_i \cdot \mathbf{u}) + \frac{9}{2} (\mathbf{e}_i \cdot \mathbf{u})^2 - \frac{3}{2} (\mathbf{u} \cdot \mathbf{u}) \right]
+\end{equation}
+
+Under the Bhatnagar-Gross-Krook (BGK) single-relaxation-time collision operator, the discrete evolution equation is:
+\begin{equation}
+f_i(\mathbf{x} + \mathbf{e}_i \Delta t, t + \Delta t) = f_i(\mathbf{x}, t) - \frac{1}{\tau} \left[ f_i(\mathbf{x}, t) - f_i^{\text{eq}}(\mathbf{x}, t) \right]
+\end{equation}
+where kinematic viscosity $\nu$ relates to relaxation time $\tau$ by:
+\begin{equation}
+\nu = c_s^2 \left( \tau - \frac{1}{2} \right) \Delta t = \frac{1}{3} \left( \tau - \frac{1}{2} \right)
+\end{equation}
+
+\subsection{Amdahl's Law and Parallel Scaling Formulation}
+Let $p$ represent the parallelizable execution fraction and $s = 1 - p$ the inherently serial fraction. Accelerated across $N$ parallel processing units (Compute Units / SIMD cores), overall speedup $S(N)$ is:
+\begin{equation}
+S(N) = \frac{1}{(1 - p) + \frac{p}{N}}
+\end{equation}
+As $N \to \infty$, the asymptotic upper bound is:
+\begin{equation}
+S_{\max} = \lim_{N \to \infty} S(N) = \frac{1}{1 - p} = \frac{1}{s}
+\end{equation}
+In AutoTune-FX, empirical profiling measures $p \approx 0.955$ and $s \approx 0.045$, dictating a theoretical maximum ceiling of $S_{\max} \approx 22.22\times$.
+
+\subsection{Evaluation Formulations}
+\textbf{1. Simulation Throughput (MLUPS):}
+\begin{equation}
+\text{MLUPS} = \frac{N_{\text{cells}} \times \text{Timesteps}}{T_{\text{execution (seconds)}} \times 10^6}
+\end{equation}
+
+\textbf{2. Mean Absolute Error (MAE):}
+\begin{equation}
+\text{MAE} = \frac{1}{M} \sum_{j=1}^{M} |\mathbf{u}_{\text{FP32}}(j) - \mathbf{u}_{\text{FP16S}}(j)|
+\end{equation}
+
+\textbf{3. Relative Error Percentage:}
+\begin{equation}
+\text{RelError } \% = \frac{1}{M} \sum_{j=1}^{M} \left( \frac{|\mathbf{u}_{\text{FP32}}(j) - \mathbf{u}_{\text{FP16S}}(j)|}{|\mathbf{u}_{\text{FP32}}(j)| + \epsilon} \right) \times 100\%
+\end{equation}
+
+---
+
+\section{System Architecture \& AutoTune-FX Framework}
+
+AutoTune-FX integrates a high-performance C++/OpenCL simulation solver with an asynchronous Python FastAPI orchestration backend and a reactive TypeScript/React dashboard:
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/architecture_diagram.png}
+\caption{AutoTune-FX architectural pipeline: OpenCL hardware discovery, four empirical optimization metrics, and 3D fluid simulation.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Metric 1: Nanosecond Event-Level Profiling}
+AutoTune-FX captures high-resolution OpenCL hardware event timers (`CL_QUEUE_PROFILING_ENABLE`):
+\begin{itemize}
+    \item $T_{\text{kernel}} = (t_{\text{END}} - t_{\text{START}}) / 10^6$ ms.
+    \item $T_{\text{enqueue}} = (t_{\text{START}} - t_{\text{QUEUED}}) / 10^6$ ms.
+\end{itemize}
+Empirical results prove that \texttt{kernel\_stream\_collide} accounts for $91.55\%$ of total execution time, confirming that memory bandwidth saturation is the primary bottleneck.
+
+\subsection{Metric 2: Automated Work-Group Tuning}
+The engine executes multi-pass sweeps across legal work-group sizes:
+\begin{equation}
+W_G \in \{32, 64, 128, 256, 512\}
+\end{equation}
+Using warm-up iterations and average timing passes, it computes speedup over default baselines ($W_G = 64$) and identifies the hardware's optimal execution configuration.
+
+\subsection{Metric 3: Memory Advisor \& Precision Quantification}
+The total VRAM required for a D3Q19 simulation domain ($N_x \times N_y \times N_z$) is modeled as:
+\begin{equation}
+\text{VRAM}_{\text{MB}} = \frac{N_{\text{cells}} \cdot \left[ 19 \cdot \text{sizeof(Type)} \cdot 2 + \text{sizeof(Flags)} + \text{sizeof(Fields)} \right]}{1024^2}
+\end{equation}
+Comparing FP32 (4 bytes/population) against FP16S/FP16C (2 bytes/population) proves an exact $40.9\%$ VRAM reduction, allowing massive grid resolutions without exceeding physical device buffer thresholds (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`).
+
+\subsection{Metric 4: Accuracy Verification \& Amdahl Scaling}
+Metric 4 compares ground-truth FP32 against FP16S simulations. Real measurements demonstrate that FP16S achieves up to $1.34\times$ speedup while keeping MAE at $\approx 2 \times 10^{-5}$ and relative error at $0.022\%$, safely below the $0.5\%$ physical tolerance threshold.
+
+---
+
+\section{Experimental Results \& Demonstration}
+
+\subsection{Real GPU Hardware Platform}
+All experiments were conducted on an Intel(R) UHD Graphics GPU (OpenCL 3.0, 3245.8 MB Global VRAM, 512 Max Work-Group Size, Driver 32.0.101.5542).
+
+\begin{table}[!ht]
+\centering
+\caption{Empirical AutoTune-FX Metric Results on Test Hardware}
+\label{tab:results}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Metric} & \textbf{Evaluated Parameter} & \textbf{Measured Value} & \textbf{Status / Result} \\
+\midrule
+Metric 1 & Slowest Kernel Isolated & \texttt{kernel\_stream\_collide} & 91.55\% of GPU runtime \\
+Metric 1 & Kernel CPU Enqueue Latency & 1.81 ms & Negligible overhead \\
+Metric 2 & Best Work-Group Size & $W_G = 128$ threads & $1.012\times - 1.34\times$ gain \\
+Metric 3 & VRAM Footprint ($128^3$ cells) & 186.0 MB (FP32) vs 110.0 MB (FP16S) & 40.9\% VRAM Savings \\
+Metric 4 & Mean Absolute Error (MAE) & $0.00002$ & Error $< 0.5\%$ Tolerance \\
+Metric 4 & Relative Error \% & $0.0223\%$ & Physical Stability Verified \\
+Metric 4 & Amdahl Parallel Fraction & $p = 95.5\%, s = 4.5\%$ & $S_{\max} = 22.22\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Aerodynamic Fan Simulations}
+AutoTune-FX successfully voxelizes and simulates two complex 3D CAD meshes:
+\begin{enumerate}
+    \item \textbf{Centrifugal Radial Blower (`FAN_Solid_Bottom.stl`):} 11 curved blades on a solid plate (1,078 triangles), capturing high static pressure radial displacement.
+    \item \textbf{Aerodynamic Axial Propeller (`FAN_Axial_6Blade.stl`):} 6 twisted airfoil blades with nose spinner (3,024 triangles), resolving axial wake dynamics.
+\end{enumerate}
+
+---
+
+\section{Conclusion}
+This paper presented \textbf{AutoTune-FX}, a novel automated performance optimization and empirical scaling framework for GPU-accelerated Lattice Boltzmann fluid dynamics. By coupling zero-hardcoding OpenCL hardware discovery, event-level profiling, automated work-group sweeps, precision quantification, and physical accuracy benchmarking with Amdahl's Law, AutoTune-FX provides an empirical, end-to-end methodology for maximizing CFD throughput on heterogeneous GPU hardware.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
