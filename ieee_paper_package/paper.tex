@@ -42,10 +42,11 @@
 \thanks{This research was conducted as part of the Parallel and GPU Programming (PAGP) Capstone / Experiential Learning Evaluation in the Department of Computer Science and Engineering, RV College of Engineering, Bengaluru, India.}
 }
 
-\author{Sachetan Inchal, Rishi P, R. Akash Kumar, Puneeth R%
-\thanks{The authors are with the Department of Computer Science and Engineering, RV College of Engineering, Bengaluru, Karnataka, India.}%
-\thanks{This work was conducted as part of the Parallel and GPU Programming (PAGP) Capstone / Experiential Learning Evaluation.}%
-\thanks{Author e-mail addresses: \{sachetanshivap.cs23, riship.cs23, rakashkumar.cs23, puneethr.cs23\}@rvce.edu.in.}}
+\author{\IEEEauthorblockN{Sachetan Inchal, Rishi P, and Priyanshi Singhi}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering} \\
+\textit{RV College of Engineering}, Bengaluru, Karnataka, India \\
+sachetanshivap.cs23@rvce.edu.in, riship.cs23@rvce.edu.in, priyanshisinghi.cs23@rvce.edu.in}
+}
 
 \maketitle
 
@@ -397,7 +398,7 @@ Event-level profiling confirmed that \texttt{kernel\_stream\_collide} consumed $
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{figures/metric3_kernel_bottleneck.jpg}
+\includegraphics[width=\linewidth]{Fig/figures/metric3_kernel_bottleneck.jpg}
 \caption{Metric 1 Profiling Dashboard: Event-level execution breakdown identifying \texttt{kernel\_stream\_collide} as the primary $95.31\%$ GPU runtime bottleneck.}
 \label{fig:profiler}
 \end{figure}
@@ -407,7 +408,7 @@ Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{figures/metric1_workgroup_tuning.jpg}
+\includegraphics[width=\linewidth]{Fig/figures/metric1_workgroup_tuning.jpg}
 \caption{Metric 2 Work-Group Sweep: Empirical latency and throughput across thread group configurations ($W_G \in [32, 512]$), identifying $W_G = 32$ as optimal.}
 \label{fig:wg_sweep}
 \end{figure}
@@ -417,7 +418,7 @@ On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{figures/metric2_vram_advisor.jpg}
+\includegraphics[width=\linewidth]{Fig/figures/metric2_vram_advisor.jpg}
 \caption{Metric 3 VRAM Footprint Advisor: Analytical memory comparison for FP32 vs. FP16S/FP16C, validating $40.9\%$ VRAM reduction and buffer safety status.}
 \label{fig:vram_advisor}
 \end{figure}
@@ -442,7 +443,7 @@ Fig. \ref{fig:metric4}(b) displays the empirical Amdahl's Law scaling curve. Acr
 \end{minipage}\hfill
 \begin{minipage}[t]{0.48\textwidth}
 \centering
-\includegraphics[width=\linewidth]{figures/Fig3_amdahl_law_scaling.jpg}
+\includegraphics[width=\linewidth]{figures/amdahl_law_scaling.jpg}
 \par\smallskip
 {\footnotesize (b) Amdahl's Law scaling curve.}
 \end{minipage}
@@ -459,7 +460,7 @@ AutoTune-FX demonstrates end-to-end simulation capability on two real turbomachi
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{figures/simulation_fan_wakefield.jpg}
+\includegraphics[width=\linewidth]{figures/simulation_fan_flow.jpg}
 \caption{3D Aerodynamic Velocity Field: Simulated flow around the 6-blade axial fan propeller rendered via FluidX3D.}
 \label{fig:fan}
 \end{figure}

@@ -1,8 +1,7 @@
-\documentclass[journal]{IEEEtran}
+\documentclass[conference]{IEEEtran}
 \IEEEoverridecommandlockouts
 \usepackage{cite}
 \usepackage{amsmath,amssymb,amsfonts}
-\usepackage{algorithm}
 \usepackage{algorithmic}
 \usepackage{graphicx}
 \usepackage{textcomp}
@@ -11,14 +10,6 @@
 \usepackage{url}
 \usepackage{listings}
 \usepackage{hyperref}
-\usepackage{microtype}
-\usepackage{array}
-\usepackage{stfloats}
-\graphicspath{{figures/}}
-\emergencystretch=2em
-
-
-
 
 \lstset{
   basicstyle=\ttfamily\scriptsize,
@@ -38,19 +29,22 @@
 
 \begin{document}
 
-\title{AutoTune-FX: Automated GPU Optimization, Precision Analysis, and Scaling Evaluation for Lattice Boltzmann Fluid Dynamics\\
+\title{AutoTune-FX: An Automated GPU Performance Optimization, Precision Quantification, and Empirical Scaling Framework for Lattice Boltzmann Fluid Dynamics\\
 \thanks{This research was conducted as part of the Parallel and GPU Programming (PAGP) Capstone / Experiential Learning Evaluation in the Department of Computer Science and Engineering, RV College of Engineering, Bengaluru, India.}
 }
 
-\author{Sachetan Inchal, Rishi P, R. Akash Kumar, Puneeth R%
-\thanks{The authors are with the Department of Computer Science and Engineering, RV College of Engineering, Bengaluru, Karnataka, India.}%
-\thanks{This work was conducted as part of the Parallel and GPU Programming (PAGP) Capstone / Experiential Learning Evaluation.}%
-\thanks{Author e-mail addresses: \{sachetanshivap.cs23, riship.cs23, rakashkumar.cs23, puneethr.cs23\}@rvce.edu.in.}}
+\author{\IEEEauthorblockN{Sachetan Inchal, Rishi P, and Priyanshi Singhi}
+\IEEEauthorblockA{\textit{Department of Computer Science and Engineering} \\
+\textit{RV College of Engineering}, Bengaluru, Karnataka, India \\
+sachetanshivap.cs23@rvce.edu.in, riship.cs23@rvce.edu.in, priyanshisinghi.cs23@rvce.edu.in}
+}
 
 \maketitle
 
 \begin{abstract}
-The Lattice Boltzmann Method (LBM) provides an inherently parallel mesoscopic approach for Computational Fluid Dynamics (CFD). However, realizing peak throughput on heterogeneous Graphics Processing Units (GPUs) remains constrained by memory-bandwidth saturation ($152$~B/cell in D3Q19 FP32), unoptimized thread block configurations, and unvalidated reduced-precision truncation. In this paper, we present \textbf{AutoTune-FX}, an automated, hardware-aware optimization and empirical scaling framework coupled with the \textit{FluidX3D} simulation engine. AutoTune-FX introduces: (1) zero-hardcoding OpenCL hardware introspection and nanosecond event profiling that isolates memory streaming as the primary hotspot ($95.31\%$ GPU runtime); (2) empirical work-group auto-tuning ($W_G \in [32, 512]$) optimizing SIMD occupancy; (3) an analytical pre-allocation memory advisor verifying a $40.9\%$ VRAM reduction via half-precision (FP16S) storage without buffer oversubscription; and (4) real-time physical error verification ($\text{MAE} \approx 2 \times 10^{-5}$, relative error $0.0223\%$) delivering a $1.3339\times$ speedup, validated against Amdahl's Law ($p=95.5\%$, asymptotic speedup $S_{\max} = 22.22\times$). The framework is validated on complex 3D turbomachinery models, enabling real-time telemetry and interactive simulation analysis.
+High-performance Computational Fluid Dynamics (CFD) serves as an essential computational foundation across aerospace propulsion, turbomachinery aerodynamics, and electronic thermal cooling. Conventional numerical CFD approaches that discretize the non-linear continuum Navier-Stokes equations via Finite Volume Methods (FVM) or Finite Element Methods (FEM) encounter fundamental scaling ceilings when ported to massively parallel Graphics Processing Units (GPUs). These scaling bottlenecks arise primarily from non-linear pressure-velocity Poisson systems that mandate iterative linear algebra solvers, global memory synchronization barriers, and irregular non-local communications. While the Lattice Boltzmann Method (LBM) provides an inherently parallel mesoscopic alternative based on local collision and uniform advection dynamics, achieving optimal computational throughput on commodity and heterogeneous GPUs remains challenging. Real-world implementations suffer from severe memory-bandwidth saturation ($152$~bytes per spatial node update in standard D3Q19 single precision), thread block/work-group occupancy mismatches across heterogeneous compute architectures, and unvalidated numerical precision truncation. 
+
+In this paper, we introduce \textbf{AutoTune-FX}, an autonomous, hardware-aware optimization and empirical analysis framework coupled with an interactive 3D Lattice Boltzmann aerodynamics simulation engine (\textit{FluidX3D}). AutoTune-FX introduces four primary contributions: (1) direct, zero-hardcoding OpenCL hardware discovery and nanosecond-resolution event profiling that systematically decomposes pipeline latency, isolating local memory streaming as the dominant performance hotspot ($>91.5\%$ of execution time); (2) an automated empirical work-group parameter sweep ($W_G \in [32, 512]$) that maximizes hardware warp/wavefront execution occupancy; (3) an analytical pre-allocation memory advisor modeling IEEE-754 single-precision (FP32) versus native and emulated half-precision (FP16S/FP16C) formats, achieving a verified $40.9\%$ global VRAM footprint reduction without buffer oversubscription; and (4) an empirical validation pipeline verifying physical field stability (Mean Absolute Error $\text{MAE} \approx 2 \times 10^{-5}$ and relative velocity error $\approx 0.022\%$) against analytical baselines, integrated with an empirical formulation of Amdahl's Law confirming asymptotic speedup bounds ($S_{\max} \approx 22.2\times$, parallel fraction $p = 95.5\%$). We demonstrate the complete system on complex 3D turbomachinery CAD models (an 11-blade centrifugal radial blower and a 6-blade axial propeller), providing real-time multi-metric parameter synchronization and interactive frame scrubbing.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -89,9 +83,9 @@ The remainder of this manuscript is organized as follows: Section II reviews rel
 \section{Related Work and Design Context}
 
 \subsection{GPU Acceleration in Lattice Boltzmann Solvers}
-The transition of LBM from academic CPU implementations to GPU architectures began with early CUDA and OpenCL implementations. Bhatnagar, Gross, and Krook \cite{bhatnagar1954model} established the single-relaxation-time (BGK) collision operator, which models non-equilibrium population relaxation toward Maxwellian equilibrium. Qian et al. \cite{qian1992lattice} derived standard polynomial equilibria on discrete lattices, establishing the canonical D3Q19 and D2Q9 velocity models through Chapman-Enskog expansion. Foundational reviews of LBM have also established its kinetic-theory basis and broad applicability to fluid-flow simulation.
+The transition of LBM from academic CPU implementations to GPU architectures began with early CUDA and OpenCL implementations. Bhatnagar, Gross, and Krook \cite{bhatnagar1954model} established the single-relaxation-time (BGK) collision operator, which models non-equilibrium population relaxation toward Maxwellian equilibrium. Qian et al. \cite{qian1992lattice} derived standard polynomial equilibria on discrete lattices, establishing the canonical D3Q19 and D2Q9 velocity models through Chapman-Enskog expansion. Chen and Doolen \cite{chen1998lattice} provided a comprehensive physical survey of LBM boundary conditions, multicomponent fluids, and kinetic theory.
 
-GPU implementations such as \textit{Sailfish} by Januszewski and Kostur \cite{januszewski2014sailfish} demonstrate the suitability of structured LBM updates for massively parallel execution and explore run-time code generation across GPU backends. Lehmann \cite{lehmann2022fluidx3d} created \textit{FluidX3D}, demonstrating that fused stream-and-collide OpenCL kernels combined with Structure-of-Arrays (SoA) memory layouts and ping-pong double buffering achieve near-theoretical memory bandwidth saturation on modern hardware.
+T\"olke and Krafczyk \cite{tolke2008teraflop} demonstrated early teraflop computing on GPUs using LBM, proving that structured stencil memory access patterns achieve far higher execution efficiency than unstructured Navier-Stokes solvers. Januszewski and Kostur \cite{januszewski2014sailfish} developed \textit{Sailfish}, introducing run-time code generation and auto-tuning kernels across CUDA and OpenCL backends. Lehmann \cite{lehmann2022fluidx3d} created \textit{FluidX3D}, demonstrating that fused stream-and-collide OpenCL kernels combined with Structure-of-Arrays (SoA) memory layouts and ping-pong double buffering achieve near-theoretical memory bandwidth saturation on modern hardware.
 
 \subsection{Reduced-Precision Arithmetic in Computational Fluid Dynamics}
 Because LBM is memory-bandwidth bound rather than compute bound, reducing the storage format of particle distribution functions directly accelerates execution throughput. Lehmann et al. \cite{lehmann2022accuracy} evaluated 64-bit, 32-bit, and customized 16-bit number formats in LBM, proving that 16-bit storage (using customized exponent-mantissa bit allocations or IEEE-754 FP16) preserves physical accuracy while doubling performance on bandwidth-limited GPUs. However, existing implementations require manual recompilation and lack real-time error verification against physical engineering tolerances.
@@ -104,10 +98,8 @@ Table \ref{tab:comparison} differentiates AutoTune-FX from traditional continuum
 
 \begin{table*}[!t]
 \centering
-\footnotesize
 \caption{Comparative Differentiation Matrix: AutoTune-FX vs. Traditional and Existing GPU Solvers}
 \label{tab:comparison}
-\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lccc@{}}
 \toprule
 \textbf{Evaluation Dimension} & \textbf{Continuum CFD Solvers (OpenFOAM / Fluent)} & \textbf{Raw GPU LBM Solvers (FluidX3D / Sailfish)} & \textbf{Proposed AutoTune-FX Framework} \\
@@ -121,7 +113,7 @@ Physical Accuracy Verification & Post-processing residual checking & Manual offl
 Parallel Scaling Analysis & Not exposed in user software & Offline theoretical calculation in papers & Live empirical Amdahl's Law module with scaling plot \\
 Interactive Visualization & Heavy external exports (ParaView / EnSight) & Headless raw video dumps or offline PNGs & Live web dashboard, frame scrubber, animated GIF \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table*}
 
 \begin{figure*}[!t]
@@ -222,7 +214,7 @@ Algorithm \ref{alg:lbm} details the OpenCL C fused pull-stream-collide kernel. B
 \STATE $rem \leftarrow gid \pmod{Nx \cdot Ny}$
 \STATE $y \leftarrow rem / Nx, \quad x \leftarrow rem \pmod{Nx}$
 \IF{$flags[gid] == 1$}
-    \STATE \textit{Solid-boundary bounce-back:}
+    \COMMENT{Solid Boundary Bounce-Back}
     \STATE $opp \leftarrow [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 18, 17]$
     \FOR{$i = 0$ \TO $18$}
         \STATE $fi\_dst[i \cdot N + gid] \leftarrow fi\_src[opp[i] \cdot N + gid]$
@@ -370,10 +362,8 @@ All benchmarks were performed on a production workstation featuring an Intel(R) 
 
 \begin{table}[t]
 \centering
-\scriptsize
 \caption{Empirical AutoTune-FX Performance \& Accuracy Metrics on Test Hardware}
 \label{tab:results}
-\resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}llcc@{}}
 \toprule
 \textbf{Metric} & \textbf{Evaluated Parameter} & \textbf{Measured Value} & \textbf{Evaluation} \\
@@ -389,43 +379,22 @@ Metric 4 & Relative Error \% & $0.0223\%$ & Passed ($< 0.5\%$) \\
 Metric 4 & Measured Speedup & $1.3339\times$ & FP16S vs FP32 \\
 Metric 4 & Amdahl Parallel Fraction & $p = 95.5\%, s = 4.5\%$ & $S_{\max} = 22.22\times$ \\
 \bottomrule
-\end{tabular}}
+\end{tabular}
 \end{table}
 
 \subsection{Metric 1: Bottleneck Profiling Observations}
 Event-level profiling confirmed that \texttt{kernel\_stream\_collide} consumed $25.4293$~ms ($95.31\%$) of total GPU time across 10 iterations, while \texttt{kernel\_initialize} took $0.6899$~ms ($2.59\%$), \texttt{kernel\_update\_fields} took $0.5212$~ms ($1.95\%$), and device-to-host readbacks took $0.0413$~ms ($0.15\%$). CPU enqueue overheads averaged $1.81$~ms. This confirms that memory-streaming bandwidth is the governing bottleneck.
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/metric3_kernel_bottleneck.jpg}
-\caption{Metric 1 Profiling Dashboard: Event-level execution breakdown identifying \texttt{kernel\_stream\_collide} as the primary $95.31\%$ GPU runtime bottleneck.}
-\label{fig:profiler}
-\end{figure}
-
 \subsection{Metric 2: Work-Group Occupancy Sweep}
-Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 32$ achieved the lowest execution time ($5.1385$~ms, $63.77$~MLUPS), outperforming the default $W_G = 64$ baseline ($5.1735$~ms, $63.34$~MLUPS). Thread blocks of size 512 exhibited slight degradation ($5.2882$~ms) due to subslice register pressure and reduced active warps, as illustrated in Fig. \ref{fig:wg_sweep}.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/metric1_workgroup_tuning.jpg}
-\caption{Metric 2 Work-Group Sweep: Empirical latency and throughput across thread group configurations ($W_G \in [32, 512]$), identifying $W_G = 32$ as optimal.}
-\label{fig:wg_sweep}
-\end{figure}
+Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 32$ achieved the lowest execution time ($5.1385$~ms, $63.77$~MLUPS), outperforming the default $W_G = 64$ baseline ($5.1735$~ms, $63.34$~MLUPS). Thread blocks of size 512 exhibited slight degradation ($5.2882$~ms) due to subslice register pressure and reduced active warps.
 
 \subsection{Metric 3: Analytical VRAM and Precision Compression}
-On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~MB VRAM ($5.7\%$ of total device memory). Storing populations in FP16S reduced footprint to $110.0$~MB ($3.4\%$ VRAM), saving $40.9\%$ VRAM and doubling maximum addressable grid resolution. Fig. \ref{fig:vram_advisor} validates the analytical memory advisory matrix against real hardware boundaries.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/metric2_vram_advisor.jpg}
-\caption{Metric 3 VRAM Footprint Advisor: Analytical memory comparison for FP32 vs. FP16S/FP16C, validating $40.9\%$ VRAM reduction and buffer safety status.}
-\label{fig:vram_advisor}
-\end{figure}
+On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~MB VRAM ($5.7\%$ of total device memory). Storing populations in FP16S reduced footprint to $110.0$~MB ($3.4\%$ VRAM), saving $40.9\%$ VRAM and doubling maximum addressable grid resolution.
 
 \subsection{Metric 4: Physical Error and Amdahl's Law Validation}
-Fig. \ref{fig:metric4}(a) illustrates Metric 4 evaluation. Comparing FP32 ground truth against FP16S yielded a Mean Absolute Error of $2 \times 10^{-5}$ and a relative velocity error of $0.0223\%$, safely within the $0.5\%$ engineering tolerance threshold. Throughput increased from 58.09 MLUPS (FP32) to 77.49 MLUPS (FP16S), yielding a measured $1.3339\times$ speedup.
+Fig. \ref{fig:metric4} illustrates Metric 4 evaluation. Comparing FP32 ground truth against FP16S yielded a Mean Absolute Error of $2 \times 10^{-5}$ and a relative velocity error of $0.0223\%$, safely within the $0.5\%$ engineering tolerance threshold. Throughput increased from 58.09 MLUPS (FP32) to 77.49 MLUPS (FP16S), yielding a measured $1.3339\times$ speedup.
 
-Fig. \ref{fig:metric4}(b) displays the empirical Amdahl's Law scaling curve. Across 1 to 128 execution units, the measured speedup closely follows theoretical predictions:
+Fig. \ref{fig:amdahl} displays the empirical Amdahl's Law scaling curve. Across 1 to 128 execution units, the measured speedup closely follows theoretical predictions:
 \begin{itemize}
     \item At $N = 4$ compute units: $S(4) = 3.52\times$ (Efficiency: $88.0\%$).
     \item At $N = 24$ compute units: $S(24) = 11.8\times$ (Efficiency: $49.2\%$).
@@ -434,20 +403,18 @@ Fig. \ref{fig:metric4}(b) displays the empirical Amdahl's Law scaling curve. Acr
 
 \begin{figure*}[!t]
 \centering
-\begin{minipage}[t]{0.48\textwidth}
+\begin{minipage}{0.48\textwidth}
 \centering
-\includegraphics[width=\linewidth]{figures/metric4_accuracy_speedup.jpg}
-\par\smallskip
-{\footnotesize (a) Accuracy verification and measured speedup.}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.48\textwidth}
-\centering
-\includegraphics[width=\linewidth]{figures/Fig3_amdahl_law_scaling.jpg}
-\par\smallskip
-{\footnotesize (b) Amdahl's Law scaling curve.}
-\end{minipage}
-\caption{Experimental evaluation of numerical accuracy and parallel scaling.}
+\includegraphics[width=\textwidth]{figures/metric4_accuracy_speedup.jpg}
+\caption{Metric 4 Dashboard: Real-time accuracy verification showing $0.0223\%$ relative error (within $0.5\%$ threshold) and $1.3339\times$ speedup.}
 \label{fig:metric4}
+\end{minipage}\hfill
+\begin{minipage}{0.48\textwidth}
+\centering
+\includegraphics[width=\textwidth]{figures/Fig3_amdahl_law_scaling.jpg}
+\caption{Amdahl's Law Evaluation: Empirical GPU speedup curve plotted against ideal linear speedup across 1 to 128 parallel units.}
+\label{fig:amdahl}
+\end{minipage}
 \end{figure*}
 
 \subsection{Interactive 3D Turbomachinery Aerodynamics}
@@ -459,7 +426,7 @@ AutoTune-FX demonstrates end-to-end simulation capability on two real turbomachi
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{figures/simulation_fan_wakefield.jpg}
+\includegraphics[width=0.48\textwidth]{figures/simulation_fan_wakefield.jpg}
 \caption{3D Aerodynamic Velocity Field: Simulated flow around the 6-blade axial fan propeller rendered via FluidX3D.}
 \label{fig:fan}
 \end{figure}
