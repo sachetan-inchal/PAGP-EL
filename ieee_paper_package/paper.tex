@@ -8,7 +8,21 @@
 \usepackage{xcolor}
 \usepackage{booktabs}
 \usepackage{url}
+\usepackage{listings}
 \usepackage{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny,
+  xleftmargin=1.5em,
+  framexleftmargin=1.5em,
+  keywordstyle=\bfseries\color{blue!70!black},
+  commentstyle=\itshape\color{green!50!black},
+  stringstyle=\color{red!60!black}
+}
 
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
@@ -43,7 +57,7 @@ Lattice Boltzmann Method (LBM), GPU Computing, OpenCL, Auto-Tuning, Memory-Bound
 
 The \textbf{Lattice Boltzmann Method (LBM)} represents an alternative mesoscopic computational paradigm grounded in kinetic statistical mechanics. Rather than solving macroscopic non-linear partial differential equations, LBM tracks the evolution of discrete particle distribution functions $f_i(\mathbf{x}, t)$ that collide and propagate across a regular Cartesian lattice (e.g., the canonical 3D 19-velocity D3Q19 lattice). LBM offers unique parallel computing advantages:
 \begin{enumerate}
-    \item \textbf{Strictly Local Collisions:} The collision phase is entirely point-wise. A lattice site calculates its next state exclusively using its own populations—zero inter-node communication is required during collision.
+    \item \textbf{Strictly Local Collisions:} The collision phase is entirely point-wise. A lattice site calculates its next state exclusively using its own populations---zero inter-node communication is required during collision.
     \item \textbf{Deterministic Linear Streaming:} Advection is a simple, affine memory shift to adjacent lattice neighbors along fixed discrete velocity vectors.
     \item \textbf{Cartesian Regularity:} Eliminates unstructured mesh overhead, irregular pointer chasing, and dynamic remeshing.
 \end{enumerate}
@@ -237,7 +251,7 @@ Algorithm \ref{alg:lbm} details the OpenCL C fused pull-stream-collide kernel. B
 AutoTune-FX formalizes four evaluation metrics:
 
 \subsubsection{Metric 1: Kernel Hotspot Percentage}
-Utilizes OpenCL hardware event profiling timers (`CL_QUEUE_PROFILING_ENABLE`):
+Utilizes OpenCL hardware event profiling timers (\texttt{CL\_QUEUE\_PROFILING\_ENABLE}):
 \begin{equation}
 T_{\text{kernel}} = \frac{t_{\text{END}} - t_{\text{START}}}{10^6}\quad (\text{ms})
 \end{equation}
@@ -263,9 +277,11 @@ N_{\text{cells}} = N_x \times N_y \times N_z
 \begin{equation}
 \text{VRAM}_{\text{D3Q19}} = \frac{N_{\text{cells}} \cdot \left[ 19 \cdot \text{sizeof(Type)} \cdot 2 + \text{Flags} + \text{Fields} \right]}{1024^2}\text{ (MB)}
 \end{equation}
-- For FP32: $\text{sizeof(Type)} = 4$~bytes $\implies 152$~bytes/cell (populations).
-- For FP16S: $\text{sizeof(Type)} = 2$~bytes $\implies 76$~bytes/cell (populations).
-- Theoretical VRAM compression savings:
+\begin{itemize}
+    \item For FP32: $\text{sizeof(Type)} = 4$~bytes $\implies 152$~bytes/cell (populations).
+    \item For FP16S: $\text{sizeof(Type)} = 2$~bytes $\implies 76$~bytes/cell (populations).
+    \item Theoretical VRAM compression savings:
+\end{itemize}
 \begin{equation}
 \text{VRAM Savings } \% = \left( 1 - \frac{\text{VRAM}_{\text{FP16}}}{\text{VRAM}_{\text{FP32}}} \right) \times 100\% \approx 40.9\%
 \end{equation}
@@ -294,10 +310,9 @@ AutoTune-FX is architected as an asynchronous, full-stack performance harness co
 \end{enumerate}
 
 \subsection{Zero-Hardcoding OpenCL Hardware Discovery}
-Listing \ref{lst:opencl} illustrates how AutoTune-FX queries OpenCL hardware directly at runtime, avoiding brittle device-specific assumptions:
+Listing \ref{lst:opencl} illustrates how AutoTune-FX queries OpenCL hardware directly at runtime, avoiding brittle device-specific assumptions.
 
-\begin{figure}[!ht]
-\begin{verbatim}
+\begin{lstlisting}[language=Python, caption={Python ctypes FFI binding to OpenCL runtime for zero-hardcoding device discovery.}, label={lst:opencl}]
 def _discover_devices(self):
     num_plat = c_uint32(0)
     ocl.clGetPlatformIDs(0, None, byref(num_plat))
@@ -330,13 +345,10 @@ def _discover_devices(self):
                 "_ptr": d
             })
     return devices
-\end{verbatim}
-\caption{Python ctypes FFI binding to OpenCL runtime for zero-hardcoding device discovery.}
-\label{lst:opencl}
-\end{figure}
+\end{lstlisting}
 
 \subsection{Bidirectional Parameter Auto-Synchronization}
-The frontend implements a unified state architecture (`simConfig`). Adjusting physical duration automatically synchronizes timesteps ($1000\text{ steps} = 1.0\text{ s}$), export sampling seconds, and frame counts ($60\text{ FPS}$) using unconstrained `step="any"` numeric inputs. This configuration is broadcast live to all four evaluation views:
+The frontend implements a unified state architecture (\texttt{simConfig}). Adjusting physical duration automatically synchronizes timesteps ($1000\text{ steps} = 1.0\text{ s}$), export sampling seconds, and frame counts ($60\text{ FPS}$) using unconstrained \texttt{step="any"} numeric inputs. This configuration is broadcast live to all four evaluation views:
 \begin{itemize}
     \item \textbf{Metric 1:} Adopts the active grid size and simulation timesteps.
     \item \textbf{Metric 2:} Configures work-group sweep dimensions matching the active fan domain.
@@ -349,7 +361,7 @@ The frontend implements a unified state architecture (`simConfig`). Adjusting ph
 \subsection{Hardware Test Environment}
 All benchmarks were performed on a production workstation featuring an Intel(R) UHD Graphics GPU (OpenCL 3.0, 3245.8 MB Global VRAM, 512 Max Work-Group Size, Driver 32.0.101.5542) hosted on an Intel Core processor.
 
-\begin{table}[!ht]
+\begin{table}[t]
 \centering
 \caption{Empirical AutoTune-FX Performance \& Accuracy Metrics on Test Hardware}
 \label{tab:results}
@@ -357,14 +369,14 @@ All benchmarks were performed on a production workstation featuring an Intel(R) 
 \toprule
 \textbf{Metric} & \textbf{Evaluated Parameter} & \textbf{Measured Value} & \textbf{Evaluation} \\
 \midrule
-Metric 1 & Hotspot Kernel & \texttt{kernel\_stream\_collide} & 91.55\% of GPU runtime \\
-Metric 1 & CPU Enqueue Overhead & 1.81 ms & Negligible host delay \\
-Metric 2 & Baseline Time ($W_G=64$) & 5.17 ms & Standard reference \\
-Metric 2 & Best Work-Group Size & $W_G = 128$ threads & $1.012\times - 1.34\times$ speedup \\
+Metric 1 & Hotspot Kernel & \texttt{kernel\_stream\_collide} & 95.31\% GPU time \\
+Metric 1 & CPU Enqueue Overhead & 1.81 ms & Negligible delay \\
+Metric 2 & Baseline Time ($W_G=64$) & 5.17 ms & Reference \\
+Metric 2 & Best Work-Group Size & $W_G = 32$ threads & 1.007x (fastest) \\
 Metric 3 & FP32 VRAM ($128^3$ cells) & 186.0 MB & Baseline (100\%) \\
-Metric 3 & FP16S VRAM ($128^3$ cells) & 110.0 MB & 40.9\% VRAM reduction \\
+Metric 3 & FP16S VRAM ($128^3$ cells) & 110.0 MB & 40.9\% reduction \\
 Metric 4 & Mean Absolute Error (MAE) & $2.0 \times 10^{-5}$ & Stable \\
-Metric 4 & Relative Error \% & $0.0223\%$ & Passed ($< 0.5\%$ tol.) \\
+Metric 4 & Relative Error \% & $0.0223\%$ & Passed ($< 0.5\%$) \\
 Metric 4 & Measured Speedup & $1.3339\times$ & FP16S vs FP32 \\
 Metric 4 & Amdahl Parallel Fraction & $p = 95.5\%, s = 4.5\%$ & $S_{\max} = 22.22\times$ \\
 \bottomrule
@@ -372,13 +384,23 @@ Metric 4 & Amdahl Parallel Fraction & $p = 95.5\%, s = 4.5\%$ & $S_{\max} = 22.2
 \end{table}
 
 \subsection{Metric 1: Bottleneck Profiling Observations}
-Event-level profiling confirmed that \texttt{kernel\_stream\_collide} consumed $2.6612$~ms ($91.55\%$) of total GPU time, while \texttt{kernel\_initialize} took $0.1543$~ms ($5.31\%$), \texttt{kernel\_update\_fields} took $0.0851$~ms ($2.93\%$), and device-to-host readbacks took $0.0065$~ms ($0.22\%$). CPU enqueue overheads averaged $1.81$~ms. This confirms that memory-streaming bandwidth is the governing bottleneck.
+Event-level profiling confirmed that \texttt{kernel\_stream\_collide} consumed $25.4293$~ms ($95.31\%$) of total GPU time across 10 iterations, while \texttt{kernel\_initialize} took $0.6899$~ms ($2.59\%$), \texttt{kernel\_update\_fields} took $0.5212$~ms ($1.95\%$), and device-to-host readbacks took $0.0413$~ms ($0.15\%$). CPU enqueue overheads averaged $1.81$~ms. This confirms that memory-streaming bandwidth is the governing bottleneck.
 
 \subsection{Metric 2: Work-Group Occupancy Sweep}
-Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 128$ achieved the lowest execution time on the test device, outperforming the default $W_G = 64$ baseline by up to $1.34\times$. Thread blocks of size 512 exhibited slight degradation due to subslice register pressure and reduced active warps.
+Evaluating block sizes $W_G \in \{32, 64, 128, 256, 512\}$ revealed that $W_G = 32$ achieved the lowest execution time ($5.1385$~ms, $63.77$~MLUPS), outperforming the default $W_G = 64$ baseline ($5.1735$~ms, $63.34$~MLUPS). Thread blocks of size 512 exhibited slight degradation ($5.2882$~ms) due to subslice register pressure and reduced active warps.
 
-\subsection{Metric 3: Analytical VRAM & Precision Compression}
+\subsection{Metric 3: Analytical VRAM and Precision Compression}
 On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~MB VRAM ($5.7\%$ of total device memory). Storing populations in FP16S reduced footprint to $110.0$~MB ($3.4\%$ VRAM), saving $40.9\%$ VRAM and doubling maximum addressable grid resolution.
+
+\subsection{Metric 4: Physical Error and Amdahl's Law Validation}
+Fig. \ref{fig:metric4} illustrates Metric 4 evaluation. Comparing FP32 ground truth against FP16S yielded a Mean Absolute Error of $2 \times 10^{-5}$ and a relative velocity error of $0.0223\%$, safely within the $0.5\%$ engineering tolerance threshold. Throughput increased from 58.09 MLUPS (FP32) to 77.49 MLUPS (FP16S), yielding a measured $1.3339\times$ speedup.
+
+Fig. \ref{fig:amdahl} displays the empirical Amdahl's Law scaling curve. Across 1 to 128 execution units, the measured speedup closely follows theoretical predictions:
+\begin{itemize}
+    \item At $N = 4$ compute units: $S(4) = 3.52\times$ (Efficiency: $88.0\%$).
+    \item At $N = 24$ compute units: $S(24) = 11.8\times$ (Efficiency: $49.2\%$).
+    \item Asymptote ($N \to \infty$): Bounded at $S_{\max} = 1/0.045 = 22.22\times$.
+\end{itemize}
 
 \begin{figure*}[!t]
 \centering
@@ -390,32 +412,22 @@ On a benchmark grid of $128^3$ cells ($2,097,152$ nodes), FP32 consumed $186.0$~
 \end{minipage}\hfill
 \begin{minipage}{0.48\textwidth}
 \centering
-\includegraphics[width=\textwidth]{figures/amdahl_law_scaling.jpg}
-\caption{Amdahl's Law Evaluation: Empirical GPU speedup curve plotted against the ideal linear speedup across 1 to 128 parallel units.}
+\includegraphics[width=\textwidth]{figures/Fig3_amdahl_law_scaling.jpg}
+\caption{Amdahl's Law Evaluation: Empirical GPU speedup curve plotted against ideal linear speedup across 1 to 128 parallel units.}
 \label{fig:amdahl}
 \end{minipage}
 \end{figure*}
 
-\subsection{Metric 4: Physical Error & Amdahl's Law Validation}
-Fig. \ref{fig:metric4} illustrates Metric 4 evaluation. Comparing FP32 ground truth against FP16S yielded a Mean Absolute Error of $2 \times 10^{-5}$ and a relative velocity error of $0.0223\%$, safely within the $0.5\%$ engineering tolerance threshold. Throughput increased from 58.09 MLUPS (FP32) to 77.49 MLUPS (FP16S), yielding a measured $1.3339\times$ speedup.
-
-Fig. \ref{fig:amdahl} displays the empirical Amdahl's Law scaling curve. Across 1 to 128 execution units, the measured speedup closely follows theoretical predictions:
-\begin{itemize}
-    \item At $N = 4$ compute units: $S(4) = 3.52\times$ (Efficiency: $88.0\%$).
-    \item At $N = 24$ compute units: $S(24) = 11.8\times$ (Efficiency: $49.2\%$).
-    \item Asymptote ($N \to \infty$): Bounded at $S_{\max} = 1/0.045 = 22.22\times$.
-\end{itemize}
-
 \subsection{Interactive 3D Turbomachinery Aerodynamics}
 AutoTune-FX demonstrates end-to-end simulation capability on two real turbomachinery CAD STL models:
 \begin{enumerate}
-    \item \textbf{Centrifugal Radial Blower (`FAN_Solid_Bottom.stl`):} 11 backward-curved impeller blades on a solid plate ($1,078$ triangles), capturing high static pressure radial displacement.
-    \item \textbf{Aerodynamic Axial Propeller (`FAN_Axial_6Blade.stl`):} 6 twisted airfoil blades with nose spinner ($3,024$ triangles), resolving axial wake vortices as shown in Fig. \ref{fig:fan}.
+    \item \textbf{Centrifugal Radial Blower (\texttt{FAN\_Solid\_Bottom.stl}):} 11 backward-curved impeller blades on a solid plate ($1,078$ triangles), capturing high static pressure radial displacement.
+    \item \textbf{Aerodynamic Axial Propeller (\texttt{FAN\_Axial\_6Blade.stl}):} 6 twisted airfoil blades with nose spinner ($3,024$ triangles), resolving axial wake vortices as shown in Fig. \ref{fig:fan}.
 \end{enumerate}
 
-\begin{figure}[!ht]
+\begin{figure}[t]
 \centering
-\includegraphics[width=0.48\textwidth]{figures/simulation_fan_flow.jpg}
+\includegraphics[width=0.48\textwidth]{figures/simulation_fan_wakefield.jpg}
 \caption{3D Aerodynamic Velocity Field: Simulated flow around the 6-blade axial fan propeller rendered via FluidX3D.}
 \label{fig:fan}
 \end{figure}
@@ -428,7 +440,7 @@ Current limitations and future research avenues include:
 \begin{enumerate}
     \item \textbf{Multi-GPU Distributed Scaling:} Extending the framework to multi-GPU clusters via OpenMPI and asynchronous halo exchange.
     \item \textbf{Dynamic Adaptive Mesh Refinement (AMR):} Implementing octree-based grid refinement to allocate high spatial resolution around aerodynamic blade tips while coarsening far-field cells.
-    \item \textbf{Machine Learning-Guided Auto-Tuning:} Replacing exhaustive parameter sweeps with Bayesian optimization or reinforcement learning models that predict optimal work-group configurations from GPU microarchitecture counters.
+    \item \textbf{Machine Learning-Guided Auto-Tuning:} Replacing exhaustive parameter sweeps with Bayesian optimization models predicting optimal work-group configurations from microarchitecture counters.
 \end{enumerate}
 
 \bibliographystyle{IEEEtran}
