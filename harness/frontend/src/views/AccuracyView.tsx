@@ -51,6 +51,7 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
   const [tolerancePct, setTolerancePct] = useState<number>(0.50);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = React.useRef<number>(0);
 
   // Auto-sync when linkedSimulationConfig changes
   React.useEffect(() => {
@@ -66,6 +67,7 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
   }, [linkedSimulationConfig]);
 
   const handleRun = async () => {
+    const currentReqId = ++requestIdRef.current;
     setIsRunning(true);
     setError(null);
     try {
@@ -74,11 +76,17 @@ export const AccuracyView: React.FC<AccuracyViewProps> = ({
         timesteps,
         tolerance_pct: tolerancePct
       });
-      onResultUpdated(res);
+      if (currentReqId === requestIdRef.current) {
+        onResultUpdated(res);
+      }
     } catch (err: any) {
-      setError(err.message || 'Accuracy test failed');
+      if (currentReqId === requestIdRef.current) {
+        setError(err.message || 'Accuracy test failed');
+      }
     } finally {
-      setIsRunning(false);
+      if (currentReqId === requestIdRef.current) {
+        setIsRunning(false);
+      }
     }
   };
 

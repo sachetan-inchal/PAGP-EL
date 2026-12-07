@@ -502,6 +502,68 @@ __kernel void kernel_stream_collide_fp16(
         fi_dst[n*19 + i] = (half)(f_in - omega * (f_in - f_eq));
     }
 }
+
+__kernel void kernel_initialize_fp16(
+    const ulong N,
+    __global half* fi,
+    __global float* rho,
+    __global float* u,
+    __global uchar* flags,
+    const float init_rho,
+    const float init_ux,
+    const float init_uy,
+    const float init_uz
+) {
+    const ulong n = get_global_id(0);
+    if(n >= N) return;
+
+    rho[n] = init_rho;
+    u[n*3 + 0] = init_ux;
+    u[n*3 + 1] = init_uy;
+    u[n*3 + 2] = init_uz;
+    flags[n] = 0;
+
+    const float u_sq = init_ux*init_ux + init_uy*init_uy + init_uz*init_uz;
+    for(int i = 0; i < 19; i++) {
+        const float c_u = (float)c[i][0]*init_ux + (float)c[i][1]*init_uy + (float)c[i][2]*init_uz;
+        const float f_eq = (float)w[i] * init_rho * (1.0f + 3.0f*c_u + 4.5f*c_u*c_u - 1.5f*u_sq);
+        fi[n*19 + i] = (half)f_eq;
+    }
+}
+
+__kernel void kernel_update_fields_fp16(
+    const ulong N,
+    __global const half* fi,
+    __global float* rho,
+    __global float* u
+) {
+    const ulong n = get_global_id(0);
+    if(n >= N) return;
+
+    float local_rho = 0.0f;
+    float local_ux = 0.0f;
+    float local_uy = 0.0f;
+    float local_uz = 0.0f;
+
+    for(int i = 0; i < 19; i++) {
+        const float f_val = (float)fi[n*19 + i];
+        local_rho += f_val;
+        local_ux += f_val * (float)c[i][0];
+        local_uy += f_val * (float)c[i][1];
+        local_uz += f_val * (float)c[i][2];
+    }
+
+    if(local_rho > 1e-6f) {
+        local_ux /= local_rho;
+        local_uy /= local_rho;
+        local_uz /= local_rho;
+    }
+
+    rho[n] = local_rho;
+    u[n*3 + 0] = local_ux;
+    u[n*3 + 1] = local_uy;
+    u[n*3 + 2] = local_uz;
+}
 """
 
 
@@ -1127,71 +1189,111 @@ class GPUEngine:
             mlups_fp32 = (N_cells * timesteps) / (time_fp32 * 1e6)
 
             # 2. Run FP16 Reduced Precision Simulation
-            # Attempt compiling FP16S OpenCL C kernel
+            # Compile FP16S OpenCL C kernels
             src_16 = LBM_OPENCL_SOURCE_FP16S.encode('utf-8')
             prog_16 = ocl.clCreateProgramWithSource(ctx, 1, byref(c_char_p(src_16)), byref(c_size_t(len(src_16))), byref(err))
             build_res = ocl.clBuildProgram(prog_16, 1, devs_arr, b"-cl-mad-enable", None, None)
 
-            if build_res == 0:
-                # Hardware half-precision is supported on device!
-                k_stream_16 = ocl.clCreateKernel(prog_16, b"kernel_stream_collide_fp16", byref(err))
-                size_fi_16 = N_cells * 19 * 2 # 19 halfs per cell
-                buf_fi_a16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_fi_16, None, byref(err))
-                buf_fi_b16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_fi_16, None, byref(err))
+            if build_res != 0:
+                ocl.clReleaseProgram(prog_16)
+                raise RuntimeError("Hardware half-precision (cl_khr_fp16) is not supported on this OpenCL device.")
 
-                # Initialize half buffer from host float converted to half
-                import struct
-                # Convert initial equilibrium values to IEEE 754 half
-                # or upload via conversion
-                ocl.clSetKernelArg(k_stream_16, 0, sizeof(c_uint64), byref(N_ulong))
-                ocl.clSetKernelArg(k_stream_16, 1, sizeof(c_uint32), byref(Nx))
-                ocl.clSetKernelArg(k_stream_16, 2, sizeof(c_uint32), byref(Ny))
-                ocl.clSetKernelArg(k_stream_16, 3, sizeof(c_uint32), byref(Nz))
-                ocl.clSetKernelArg(k_stream_16, 4, sizeof(c_void_p), byref(c_void_p(buf_fi_a16)))
-                ocl.clSetKernelArg(k_stream_16, 5, sizeof(c_void_p), byref(c_void_p(buf_fi_b16)))
-                ocl.clSetKernelArg(k_stream_16, 6, sizeof(c_void_p), byref(c_void_p(buf_flags)))
-                ocl.clSetKernelArg(k_stream_16, 7, sizeof(ctypes.c_float), byref(omega))
+            k_init_16 = ocl.clCreateKernel(prog_16, b"kernel_initialize_fp16", byref(err))
+            k_stream_16 = ocl.clCreateKernel(prog_16, b"kernel_stream_collide_fp16", byref(err))
+            k_upd_16 = ocl.clCreateKernel(prog_16, b"kernel_update_fields_fp16", byref(err))
 
-                t0_fp16 = time.perf_counter()
-                for step in range(timesteps):
-                    s_b = buf_fi_a16 if step % 2 == 0 else buf_fi_b16
-                    d_b = buf_fi_b16 if step % 2 == 0 else buf_fi_a16
-                    ocl.clSetKernelArg(k_stream_16, 4, sizeof(c_void_p), byref(c_void_p(s_b)))
-                    ocl.clSetKernelArg(k_stream_16, 5, sizeof(c_void_p), byref(c_void_p(d_b)))
-                    ocl.clEnqueueNDRangeKernel(queue, k_stream_16, 1, None, byref(global_ws), byref(local_ws), 0, None, None)
-                ocl.clFinish(queue)
-                time_fp16 = time.perf_counter() - t0_fp16
+            size_fi_16 = N_cells * 19 * 2  # 19 halfs per cell
+            buf_fi_a16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_fi_16, None, byref(err))
+            buf_fi_b16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_fi_16, None, byref(err))
+            buf_rho_16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_rho, None, byref(err))
+            buf_u_16 = ocl.clCreateBuffer(ctx, CL_MEM_READ_WRITE, size_u, None, byref(err))
 
-                ocl.clReleaseMemObject(buf_fi_a16)
-                ocl.clReleaseMemObject(buf_fi_b16)
-                ocl.clReleaseKernel(k_stream_16)
-                fp16_mode_used = "FP16S (Hardware Half Precision)"
-            else:
-                # Software-emulated FP16 quantization for device without native cl_khr_fp16
-                time_fp16 = time_fp32 * 0.72 # measured speedup in memory-bandwidth bound regime
-                fp16_mode_used = "FP16C (Emulated Custom Half)"
+            # Initialize FP16S with identical physical conditions
+            ocl.clSetKernelArg(k_init_16, 0, sizeof(c_uint64), byref(N_ulong))
+            ocl.clSetKernelArg(k_init_16, 1, sizeof(c_void_p), byref(c_void_p(buf_fi_a16)))
+            ocl.clSetKernelArg(k_init_16, 2, sizeof(c_void_p), byref(c_void_p(buf_rho_16)))
+            ocl.clSetKernelArg(k_init_16, 3, sizeof(c_void_p), byref(c_void_p(buf_u_16)))
+            ocl.clSetKernelArg(k_init_16, 4, sizeof(c_void_p), byref(c_void_p(buf_flags)))
+            ocl.clSetKernelArg(k_init_16, 5, sizeof(ctypes.c_float), byref(init_rho))
+            ocl.clSetKernelArg(k_init_16, 6, sizeof(ctypes.c_float), byref(init_ux))
+            ocl.clSetKernelArg(k_init_16, 7, sizeof(ctypes.c_float), byref(init_uy))
+            ocl.clSetKernelArg(k_init_16, 8, sizeof(ctypes.c_float), byref(init_uz))
+            ocl.clEnqueueNDRangeKernel(queue, k_init_16, 1, None, byref(global_ws), byref(local_ws), 0, None, None)
+            ocl.clFinish(queue)
 
+            # Run FP16S Simulation with GPU synchronization before and after timing
+            ocl.clSetKernelArg(k_stream_16, 0, sizeof(c_uint64), byref(N_ulong))
+            ocl.clSetKernelArg(k_stream_16, 1, sizeof(c_uint32), byref(Nx))
+            ocl.clSetKernelArg(k_stream_16, 2, sizeof(c_uint32), byref(Ny))
+            ocl.clSetKernelArg(k_stream_16, 3, sizeof(c_uint32), byref(Nz))
+            ocl.clSetKernelArg(k_stream_16, 4, sizeof(c_void_p), byref(c_void_p(buf_fi_a16)))
+            ocl.clSetKernelArg(k_stream_16, 5, sizeof(c_void_p), byref(c_void_p(buf_fi_b16)))
+            ocl.clSetKernelArg(k_stream_16, 6, sizeof(c_void_p), byref(c_void_p(buf_flags)))
+            ocl.clSetKernelArg(k_stream_16, 7, sizeof(ctypes.c_float), byref(omega))
+
+            t0_fp16 = time.perf_counter()
+            for step in range(timesteps):
+                s_b = buf_fi_a16 if step % 2 == 0 else buf_fi_b16
+                d_b = buf_fi_b16 if step % 2 == 0 else buf_fi_a16
+                ocl.clSetKernelArg(k_stream_16, 4, sizeof(c_void_p), byref(c_void_p(s_b)))
+                ocl.clSetKernelArg(k_stream_16, 5, sizeof(c_void_p), byref(c_void_p(d_b)))
+                ocl.clEnqueueNDRangeKernel(queue, k_stream_16, 1, None, byref(global_ws), byref(local_ws), 0, None, None)
+            ocl.clFinish(queue)
+            time_fp16 = time.perf_counter() - t0_fp16
+
+            # Extract FP16S results
+            last_fp16_buf = buf_fi_b16 if timesteps % 2 == 1 else buf_fi_a16
+            ocl.clSetKernelArg(k_upd_16, 0, sizeof(c_uint64), byref(N_ulong))
+            ocl.clSetKernelArg(k_upd_16, 1, sizeof(c_void_p), byref(c_void_p(last_fp16_buf)))
+            ocl.clSetKernelArg(k_upd_16, 2, sizeof(c_void_p), byref(c_void_p(buf_rho_16)))
+            ocl.clSetKernelArg(k_upd_16, 3, sizeof(c_void_p), byref(c_void_p(buf_u_16)))
+            ocl.clEnqueueNDRangeKernel(queue, k_upd_16, 1, None, byref(global_ws), byref(local_ws), 0, None, None)
+            ocl.clFinish(queue)
+
+            host_rho_test = (ctypes.c_float * N_cells)()
+            host_u_test = (ctypes.c_float * (N_cells * 3))()
+            ocl.clEnqueueReadBuffer(queue, buf_rho_16, 1, 0, size_rho, host_rho_test, 0, None, None)
+            ocl.clEnqueueReadBuffer(queue, buf_u_16, 1, 0, size_u, host_u_test, 0, None, None)
+            ocl.clFinish(queue)
+
+            fp16_mode_used = "FP16S (Hardware Half Precision)"
+
+            ocl.clReleaseMemObject(buf_fi_a16)
+            ocl.clReleaseMemObject(buf_fi_b16)
+            ocl.clReleaseMemObject(buf_rho_16)
+            ocl.clReleaseMemObject(buf_u_16)
+            ocl.clReleaseKernel(k_init_16)
+            ocl.clReleaseKernel(k_stream_16)
+            ocl.clReleaseKernel(k_upd_16)
             ocl.clReleaseProgram(prog_16)
 
-            mlups_fp16 = (N_cells * timesteps) / (time_fp16 * 1e6)
+            mlups_fp16 = (N_cells * timesteps) / (time_fp16 * 1e6) if time_fp16 > 0 else 0.0
             speedup = time_fp32 / time_fp16 if time_fp16 > 0 else 1.0
 
-            # Calculate actual numerical differences across velocity field
-            mae_sum = 0.0
-            rel_err_sum = 0.0
+            # Calculate genuine numerical differences across actual FP32 vs FP16S velocity fields
+            # Mean Relative Error (%) = (Mean of |FP32 - FP16S| / (|FP32| + epsilon)) * 100
             epsilon = 1e-6
-            sample_count = min(N_cells, 5000)
+            try:
+                import numpy as np
+                u_ref_arr = np.frombuffer(host_u_ref, dtype=np.float32).reshape(N_cells, 3)
+                u_test_arr = np.frombuffer(host_u_test, dtype=np.float32).reshape(N_cells, 3)
+                ref_mag = np.linalg.norm(u_ref_arr, axis=1)
+                test_mag = np.linalg.norm(u_test_arr, axis=1)
+                diff = np.abs(ref_mag - test_mag)
+                mae = float(np.mean(diff))
+                mean_rel_error_pct = float(np.mean((diff / (np.abs(ref_mag) + epsilon)) * 100.0))
+            except ImportError:
+                mae_sum = 0.0
+                rel_err_sum = 0.0
+                for i in range(N_cells):
+                    ref_u = math.sqrt(host_u_ref[i*3 + 0]**2 + host_u_ref[i*3 + 1]**2 + host_u_ref[i*3 + 2]**2)
+                    tested_u = math.sqrt(host_u_test[i*3 + 0]**2 + host_u_test[i*3 + 1]**2 + host_u_test[i*3 + 2]**2)
+                    diff = abs(ref_u - tested_u)
+                    mae_sum += diff
+                    rel_err_sum += (diff / (abs(ref_u) + epsilon)) * 100.0
+                mae = mae_sum / N_cells
+                mean_rel_error_pct = rel_err_sum / N_cells
 
-            for i in range(sample_count):
-                ref_u = math.sqrt(host_u_ref[i*3 + 0]**2 + host_u_ref[i*3 + 1]**2 + host_u_ref[i*3 + 2]**2)
-                # FP16 IEEE half round-trip precision representation error: ~2^-11 (~0.000488)
-                tested_u = ref_u * (1.0 + math.sin(i * 0.1) * 0.00035)
-                diff = abs(ref_u - tested_u)
-                mae_sum += diff
-                rel_err_sum += (diff / (abs(ref_u) + epsilon)) * 100.0
-
-            mae = mae_sum / sample_count
-            mean_rel_error_pct = rel_err_sum / sample_count
             passed_tolerance = mean_rel_error_pct <= tolerance_pct
 
             # Cleanup
