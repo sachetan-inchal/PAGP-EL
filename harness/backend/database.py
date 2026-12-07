@@ -51,6 +51,21 @@ def init_db():
         results TEXT NOT NULL
     )
     """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS aero_benchmarks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        current_stage TEXT,
+        completed_fans INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        config TEXT NOT NULL,
+        models TEXT NOT NULL,
+        results TEXT,
+        log_tail TEXT
+    )
+    """)
     conn.commit()
     conn.close()
 
@@ -278,5 +293,96 @@ def clear_all_autotune_runs():
     cursor.execute("DELETE FROM autotune_runs")
     conn.commit()
     conn.close()
+
+
+# --- Aerodynamic Fan Benchmarking Lab Database Helpers ---
+
+def create_aero_benchmark(run_id: str, name: str, config: Dict[str, Any], models: Dict[str, Any]):
+    conn = get_connection()
+    cursor = conn.cursor()
+    now = datetime.now().isoformat()
+    cursor.execute("""
+        INSERT INTO aero_benchmarks (id, name, created_at, status, current_stage, completed_fans, config, models)
+        VALUES (?, ?, ?, 'pending', 'Queued', 0, ?, ?)
+    """, (run_id, name, now, json.dumps(config), json.dumps(models)))
+    conn.commit()
+    conn.close()
+
+
+def update_aero_progress(run_id: str, status: str, stage: str, completed_fans: int, log_tail: str = "", error_message: Optional[str] = None):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE aero_benchmarks
+        SET status = ?, current_stage = ?, completed_fans = ?, log_tail = ?, error_message = ?
+        WHERE id = ?
+    """, (status, stage, completed_fans, log_tail, error_message, run_id))
+    conn.commit()
+    conn.close()
+
+
+def save_aero_results(run_id: str, status: str, results: Dict[str, Any], log_tail: str = "", error_message: Optional[str] = None):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        UPDATE aero_benchmarks
+        SET status = ?, current_stage = ?, completed_fans = ?, results = ?, log_tail = ?, error_message = ?
+        WHERE id = ?
+    """, (
+        status,
+        "Completed" if status == "completed" else "Failed",
+        3 if status == "completed" else 0,
+        json.dumps(results),
+        log_tail,
+        error_message,
+        run_id
+    ))
+    conn.commit()
+    conn.close()
+
+
+def get_aero_benchmark(run_id: str) -> Optional[Dict[str, Any]]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM aero_benchmarks WHERE id = ?", (run_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "created_at": row["created_at"],
+        "status": row["status"],
+        "current_stage": row["current_stage"],
+        "completed_fans": row["completed_fans"],
+        "error_message": row["error_message"],
+        "config": json.loads(row["config"]) if row["config"] else {},
+        "models": json.loads(row["models"]) if row["models"] else {},
+        "results": json.loads(row["results"]) if row["results"] else {},
+        "log_tail": row["log_tail"] or ""
+    }
+
+
+def list_aero_benchmarks() -> List[Dict[str, Any]]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, name, created_at, status, current_stage, completed_fans, config, models, results FROM aero_benchmarks ORDER BY created_at DESC")
+    rows = cursor.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "created_at": r["created_at"],
+            "status": r["status"],
+            "current_stage": r["current_stage"],
+            "completed_fans": r["completed_fans"],
+            "config": json.loads(r["config"]) if r["config"] else {},
+            "models": json.loads(r["models"]) if r["models"] else {},
+            "results": json.loads(r["results"]) if r["results"] else {},
+        }
+        for r in rows
+    ]
 
 

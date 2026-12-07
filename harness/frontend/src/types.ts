@@ -296,3 +296,196 @@ export interface AutoTuneOverview {
   latest_accuracy: AccuracyResult | null;
   final_recommendation: FinalRecommendation | null;
 }
+
+// ============================================================================
+// Aerodynamic Fan Benchmarking Laboratory Types
+// ============================================================================
+
+export interface AeroMeshPreview {
+  triangle_count_total: number;
+  triangle_count_preview: number;
+  vertices: number[];
+  normals: number[];
+}
+
+export interface AeroMeshValidation {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  triangle_count: number;
+  vertex_count?: number;
+  is_watertight: boolean;
+  boundary_edges?: number;
+  non_manifold_edges?: number;
+  detected_unit?: string;
+  original_bbox_mm?: number[];
+  original_diameter_mm: number;
+  axial_height_mm: number;
+  hub_diameter_mm: number;
+  hub_to_tip_ratio: number;
+  blade_count?: number | null;
+}
+
+export interface AeroFanModel {
+  slot: string;
+  model_id: string;
+  name: string;
+  manufacturer_model: string;
+  source_url: string;
+  blade_geometry: string;
+  stl_path: string;
+  filename: string;
+  source_type: string;
+  validation: AeroMeshValidation;
+  preview?: AeroMeshPreview | null;
+}
+
+export interface AeroNormRow {
+  slot_key: string;
+  slot: string;
+  name: string;
+  model_id: string;
+  source_type: string;
+  original_diameter_mm: number;
+  normalized_diameter_mm: number;
+  scale_factor: number;
+  hub_to_tip_ratio: number;
+  blade_count?: number | null;
+  axial_height_normalized_mm: number;
+  is_watertight: boolean;
+  blade_geometry: string;
+}
+
+export interface AeroBenchmarkConfig {
+  name: string;
+  ref_diameter_mm: number;
+  fluid_density: number;
+  kinematic_viscosity: number;
+  inlet_velocity_ms: number;
+  outlet_pressure_pa: number;
+  comparison_mode: 'same_rpm' | 'same_tip_speed';
+  rpm: number;
+  target_tip_speed_ms: number;
+  vram_mb: number;
+  timesteps: number;
+  dt: number;
+  shroud_enabled: boolean;
+  device_id: number;
+  export_frames: boolean;
+  export_video_s: number;
+  weights: Record<string, number>;
+}
+
+export interface AeroFanMetrics {
+  device_name: string;
+  grid_nx: number;
+  grid_ny: number;
+  grid_nz: number;
+  lattice_cells: number;
+  timesteps: number;
+  dx_mm: number;
+  rpm_magnitude: number;
+  tip_speed_ms: number;
+  mean_axial_velocity_ms: number;
+  max_axial_velocity_ms: number;
+  min_axial_velocity_ms: number;
+  mean_inlet_velocity_ms: number;
+  velocity_uniformity: number;
+  recirculation_pct: number;
+  volumetric_flow_axial_m3s: number;
+  volumetric_flow_radial_m3s: number;
+  volumetric_flow_intake_m3s: number;
+  volumetric_flow_m3s: number;
+  volumetric_flow_cfm: number;
+  inlet_static_pressure_pa: number;
+  outlet_static_pressure_pa: number;
+  static_pressure_rise_pa: number;
+  total_pressure_rise_pa: number;
+  radial_dominant: boolean;
+  mean_vorticity_s: number;
+  turbulence_samples: number;
+  mean_u_rms_ms: number;
+  turbulence_intensity_pct: number;
+  torque_available?: boolean;
+  shaft_power_available?: boolean;
+  torque_z_nm: number | null;
+  shaft_power_w: number | null;
+  air_power_w: number;
+  efficiency_valid: boolean;
+  efficiency_pct: number | null;
+  efficiency_unavailable_reason?: string;
+  radial_profile_ax_ms: number[];
+  init_time_s: number;
+  compute_time_s: number;
+  export_time_s: number;
+  total_time_s: number;
+  mlups_peak: number;
+  mlups_avg: number;
+  vram_allocated_mb: number;
+}
+
+export interface AeroFanRunResult {
+  slot_key: string;
+  slot: string;
+  name: string;
+  normalization: any;
+  sdf_type: number;
+  metrics: AeroFanMetrics;
+  slice_available: boolean;
+  png_frames: string[];
+}
+
+export interface AeroSliceData {
+  nx: number;
+  nz: number;
+  dx_mm: number;
+  center_x: number;
+  center_z: number;
+  radius_cells: number;
+  z_up: number;
+  z_down: number;
+  ux: number[];
+  uz: number[];
+  speed: number[];
+  p_static: number[];
+  vorticity_y: number[];
+  solid: number[];
+}
+
+export interface AeroBenchmarkRecord {
+  id: string;
+  name: string;
+  created_at: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  current_stage: string;
+  completed_fans: number;
+  error_message?: string | null;
+  config: AeroBenchmarkConfig;
+  models: Record<string, AeroFanModel>;
+  results: {
+    run_id?: string;
+    timestamp?: string;
+    solver_version?: string;
+    comparison_mode?: string;
+    rpm_magnitude?: number;
+    tip_speed_ms?: number;
+    normalization_table?: AeroNormRow[];
+    fans?: Record<string, AeroFanRunResult>;
+    ranking_and_insights?: {
+      individual_rankings: Record<string, any>;
+      multi_objective_ranking: {
+        normalized_weights: Record<string, number>;
+        excluded_unavailable_metrics: string[];
+        ranking: Array<{
+          slot_key: string;
+          name: string;
+          composite_score: number;
+          metric_scores: Record<string, number>;
+          rank: number;
+        }>;
+      };
+      insights: string[];
+    };
+  };
+  log_tail?: string;
+}

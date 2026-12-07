@@ -330,6 +330,10 @@ void LBM_Domain::enqueue_unvoxelize_mesh_on_device(const Mesh* mesh, const uchar
 	Kernel kernel_unvoxelize_mesh(device, get_N(), "unvoxelize_mesh", flags, flag, x0, y0, z0, x1, y1, z1);
 	kernel_unvoxelize_mesh.run();
 }
+void LBM_Domain::voxelize_sdf_on_device(const uint sdf_type, const float3& center, const float radius, const float omega, const float angle, const uchar flag) {
+	Kernel kernel_sdf(device, get_N(), "voxelize_sdf_rotor", fi, u, flags, t+1ull, flag, sdf_type, center.x-(float)Ox, center.y-(float)Oy, center.z-(float)Oz, radius, omega, angle);
+	kernel_sdf.run();
+}
 
 string LBM_Domain::device_defines(const Device_Info& device_info) const { return
 	"\n	#define def_Nx "+to_string(Nx)+"u"
@@ -1095,6 +1099,16 @@ void LBM::voxelize_mesh_on_device(const Mesh* mesh, const uchar flag, const floa
 	}
 #ifdef MOVING_BOUNDARIES
 	if((flag&(TYPE_S|TYPE_E))==TYPE_S&&(length(linear_velocity)>0.0f||length(rotational_velocity)>0.0f)) update_moving_boundaries();
+#endif // MOVING_BOUNDARIES
+	if(!initialized) {
+		flags.read_from_device();
+		u.read_from_device();
+	}
+}
+void LBM::voxelize_sdf_on_device(const uint sdf_type, const float3& center, const float radius, const float omega, const float angle, const uchar flag) {
+	for(uint d=0u; d<get_D(); d++) lbm_domain[d]->voxelize_sdf_on_device(sdf_type, center, radius, omega, angle, flag);
+#ifdef MOVING_BOUNDARIES
+	if((flag&(TYPE_S|TYPE_E))==TYPE_S && omega!=0.0f) update_moving_boundaries();
 #endif // MOVING_BOUNDARIES
 	if(!initialized) {
 		flags.read_from_device();

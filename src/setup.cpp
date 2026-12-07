@@ -540,6 +540,532 @@ inline string extract_config_path(vector<string>& args) {
 	return config_path;
 }
 
+void run_aero_benchmark(Configuration_File& cfg, const string& config_file) {
+	Clock clock_total;
+	print_info("Starting Aerodynamic Fan Benchmarking Mode from: " + config_file);
+
+	const uint vram_mb = cfg.value<uint>("vram_mb", 160u);
+	const float ref_diameter_mm = cfg.value<float>("ref_diameter_mm", 100.0f);
+	const float ref_diameter_m = ref_diameter_mm * 1e-3f;
+	const float fluid_density = cfg.value<float>("fluid_density", 1.225f);
+	const float kinematic_viscosity = cfg.value<float>("kinematic_viscosity", 1.48e-5f);
+	const float inlet_velocity_ms = cfg.value<float>("inlet_velocity_ms", 1.5f);
+	const float outlet_pressure_pa = cfg.value<float>("outlet_pressure_pa", 0.0f);
+	const float rpm = cfg.value<float>("rpm", 3000.0f);
+	const ulong lbm_T = cfg.value<ulong>("timesteps", 800ull);
+	const ulong lbm_dt = cfg.value<ulong>("dt", 4ull);
+	const uint sdf_type = cfg.value<uint>("sdf_type", 0u);
+	const bool shroud_enabled = cfg.value<bool>("shroud_enabled", false);
+	string stl_file = cfg.value<string>("mesh_path", "");
+	string aero_export_dir = cfg.value<string>("aero_export_dir", get_exe_path() + "export/");
+	const bool headless = cfg.value<bool>("headless", true);
+	const bool export_frames = cfg.value<bool>("export_frames", true);
+	const float export_video_s = cfg.value<float>("export_video_s", 1.0f);
+
+	if(!aero_export_dir.empty() && aero_export_dir.back() != '/' && aero_export_dir.back() != '\\') {
+		aero_export_dir += "/";
+	}
+	create_folder(aero_export_dir + "dummy.txt");
+
+	if(headless) {
+		key_P = true;
+	}
+
+	Clock clock_init;
+	const uint3 lbm_N = resolution(float3(2.4f, 2.4f, 2.8f), vram_mb);
+	const uint Nx = lbm_N.x, Ny = lbm_N.y, Nz = lbm_N.z;
+	const float radius = 0.21f * (float)Nx; // fan tip radius in lattice cells (D_lbm = 0.42*Nx)
+	const float3 center = float3(0.5f * (float)(Nx - 1u), 0.5f * (float)(Ny - 1u), 0.58f * (float)Nz);
+
+	const float omega_si = 2.0f * pif * rpm / 60.0f;
+	const float tip_speed_si = fabsf(omega_si) * (0.5f * ref_diameter_m);
+	const float u_char_si = fmaxf(fmaxf(tip_speed_si, fabsf(inlet_velocity_ms)), 0.5f);
+	const float lbm_u_char = 0.12f; // guaranteed <= 0.12 for low-Mach incompressible LBM
+
+	units.set_m_kg_s(2.0f * radius, lbm_u_char, 1.0f, ref_diameter_m, u_char_si, fluid_density);
+	const float lbm_nu = fmaxf(units.nu(kinematic_viscosity), 1e-5f);
+	const float lbm_omega = units.omega(omega_si);
+	const float lbm_domega = lbm_omega * (float)lbm_dt;
+	const float lbm_u_in = fminf(fmaxf(units.u(inlet_velocity_ms), 0.0f), 0.22f);
+	const float lbm_p_out = outlet_pressure_pa / fmaxf(units.si_p(1.0f), 1e-9f);
+	const float lbm_rho_out = units.rho_from_p(lbm_p_out);
+
+	LBM lbm(lbm_N, lbm_nu);
+
+	Mesh* mesh = nullptr;
+	if(sdf_type == 0u) {
+		string resolved_stl = stl_file;
+		if(!std::filesystem::exists(resolved_stl)) {
+			if(std::filesystem::exists(get_exe_path() + resolved_stl)) {
+				resolved_stl = get_exe_path() + resolved_stl;
+			} else if(std::filesystem::exists(get_exe_path() + "../" + resolved_stl)) {
+				resolved_stl = get_exe_path() + "../" + resolved_stl;
+			}
+		}
+		// Uniform isotropic scale converting normalized mesh (mm) directly to lattice units
+		const float exact_scale_mm_to_lbm = (2.0f * radius) / fmaxf(ref_diameter_mm, 1e-3f);
+		mesh = read_stl(resolved_stl, exact_scale_mm_to_lbm, float3x3(1.0f), center);
+	}
+
+	parallel_for(lbm.get_N(), [&](ulong n) {
+		uint x=0u, y=0u, z=0u;
+		lbm.coordinates(n, x, y, z);
+		if(z == Nz - 1u) { // upstream inlet plane (+Z)
+			lbm.flags[n] = TYPE_E;
+			lbm.rho[n] = 1.0f;
+			lbm.u.z[n] = -lbm_u_in;
+		} else if(z == 0u) { // downstream outlet plane (-Z)
+			lbm.flags[n] = TYPE_E;
+			lbm.rho[n] = lbm_rho_out;
+			lbm.u.z[n] = -lbm_u_in;
+		} else if(x == 0u || x == Nx - 1u || y == 0u || y == Ny - 1u) { // ambient side open equilibrium boundaries
+			lbm.flags[n] = TYPE_E;
+			lbm.rho[n] = 1.0f;
+			lbm.u.z[n] = -lbm_u_in;
+		} else {
+			lbm.rho[n] = 1.0f;
+			lbm.u.z[n] = -lbm_u_in;
+		}
+		if(shroud_enabled && z > 1u && z < Nz - 2u && x > 1u && x < Nx - 2u && y > 1u && y < Ny - 2u) {
+			const float dx = (float)x - center.x;
+			const float dy = (float)y - center.y;
+			const float dz = (float)z - center.z;
+			const float r_xy = sqrtf(dx*dx + dy*dy);
+			if(r_xy >= 1.04f * radius && r_xy <= 1.13f * radius && fabsf(dz) <= 0.30f * radius) {
+				lbm.flags[n] = TYPE_S; // stationary shroud (no TYPE_X)
+				lbm.u.x[n] = 0.0f; lbm.u.y[n] = 0.0f; lbm.u.z[n] = 0.0f;
+			}
+		}
+	});
+
+	// Push initial domain flags, velocities, and densities to device BEFORE voxelizing rotating fan
+	lbm.rho.write_to_device();
+	lbm.u.write_to_device();
+	lbm.flags.write_to_device();
+
+	// Mark rotating fan with TYPE_S | TYPE_X so only rotor cells contribute to object_torque/force
+	float current_angle = 0.0f;
+	if(sdf_type > 0u) {
+		lbm.voxelize_sdf_on_device(sdf_type, center, radius, lbm_omega, current_angle, TYPE_S | TYPE_X);
+	} else if(mesh != nullptr) {
+		lbm.voxelize_mesh_on_device(mesh, TYPE_S | TYPE_X, center, float3(0.0f), float3(0.0f, 0.0f, lbm_omega));
+	}
+	lbm.graphics.visualization_modes = VIS_FLAG_LATTICE | VIS_FLAG_SURFACE | VIS_Q_CRITERION;
+	lbm.run(0u, lbm_T);
+	const double init_time = clock_init.stop();
+
+	// Measurement planes along Z: upstream (+Z suction side) & downstream (-Z discharge side)
+	const uint z_up = (uint)clamp((int)round(center.z + 0.55f * radius), 2, (int)Nz - 3);
+	const uint z_down = (uint)clamp((int)round(center.z - 0.55f * radius), 2, (int)Nz - 3);
+	const float r_meas = 1.05f * radius;
+
+	// Time-resolved turbulence accumulation buffers on downstream plane (after spin-up)
+	const ulong disk_size = (ulong)Nx * (ulong)Ny;
+	vector<double> sum_ux(disk_size, 0.0), sum_uy(disk_size, 0.0), sum_uz(disk_size, 0.0), sum_u2(disk_size, 0.0);
+	uint turb_samples = 0u;
+	const ulong spinup_t = lbm_T / 2ull;
+	const ulong sample_interval = max(lbm_dt, (lbm_T - spinup_t) / 16ull);
+	ulong next_sample_t = spinup_t + sample_interval;
+
+	Clock clock_compute, clock_export;
+	double compute_time = 0.0, export_time = 0.0;
+	uint exported_frames = 0u, mlups_peak = 0u;
+
+	while(lbm.get_t() < lbm_T) {
+		clock_compute.start();
+		if(sdf_type > 0u) {
+			lbm.voxelize_sdf_on_device(sdf_type, center, radius, lbm_omega, current_angle, TYPE_S | TYPE_X);
+			lbm.run(lbm_dt, lbm_T);
+			current_angle += lbm_domega;
+		} else if(mesh != nullptr) {
+			lbm.voxelize_mesh_on_device(mesh, TYPE_S | TYPE_X, center, float3(0.0f), float3(0.0f, 0.0f, lbm_omega));
+			lbm.run(lbm_dt, lbm_T);
+			mesh->rotate(float3x3(float3(0.0f, 0.0f, 1.0f), lbm_domega));
+		}
+		compute_time += clock_compute.stop();
+
+		const uint current_mlups = to_uint((double)lbm.get_N() * 1E-6 / fmax(info.runtime_lbm_timestep_smooth, 1e-6));
+		mlups_peak = max(mlups_peak, current_mlups);
+
+		if(lbm.get_t() >= next_sample_t && lbm.get_t() <= lbm_T) {
+			lbm.update_fields();
+			lbm.u.read_from_device();
+			for(uint y = 0u; y < Ny; y++) {
+				for(uint x = 0u; x < Nx; x++) {
+					const ulong n3d = lbm.index(x, y, z_down);
+					const ulong n2d = (ulong)x + (ulong)y * (ulong)Nx;
+					const double ux_si = (double)units.si_u(lbm.u.x[n3d]);
+					const double uy_si = (double)units.si_u(lbm.u.y[n3d]);
+					const double uz_si = (double)units.si_u(lbm.u.z[n3d]);
+					sum_ux[n2d] += ux_si;
+					sum_uy[n2d] += uy_si;
+					sum_uz[n2d] += uz_si;
+					sum_u2[n2d] += ux_si*ux_si + uy_si*uy_si + uz_si*uz_si;
+				}
+			}
+			turb_samples++;
+			next_sample_t += sample_interval;
+		}
+
+#if defined(GRAPHICS)
+		if(export_frames && lbm.graphics.next_frame(lbm_T, export_video_s)) {
+			clock_export.start();
+			lbm.graphics.set_camera_free(float3(0.35f*(float)Nx, -0.35f*(float)Ny, 1.45f*(float)Nz), -32.0f, 52.0f, 95.0f);
+			lbm.graphics.write_frame(aero_export_dir);
+			export_time += clock_export.stop();
+			exported_frames++;
+		}
+#endif
+	}
+
+	if(export_frames && exported_frames > 0u) {
+		sleep(0.5);
+	}
+
+	// Final field readout + Force & Torque extraction
+	lbm.update_fields();
+	lbm.u.read_from_device();
+	lbm.rho.read_from_device();
+	lbm.flags.read_from_device();
+
+	// Force/torque check: FluidX3D's stock update_force_field() was designed for stationary bodies (u_wall=0)
+	// and sums over interior solid-to-solid neighbors without moving-boundary Ladd momentum exchange (-6*w_i*(c_i·u_w)).
+	// Therefore rotating-blade shaft torque and mechanical efficiency cannot be reliably extracted by stock FORCE_FIELD
+	// and are marked unavailable in accordance with scientific integrity rules.
+	const bool torque_available = false;
+	const bool shaft_power_available = false;
+
+	// Compute plane integrals in SI units
+	const double dx_m = (double)units.si_x(1.0f);
+	const double dA_m2 = dx_m * dx_m;
+
+	double up_uz_sum = 0.0, up_ps_sum = 0.0, up_pt_sum = 0.0, q_intake_m3s = 0.0;
+	uint up_pts = 0u;
+	for(uint y = 1u; y < Ny - 1u; y++) {
+		for(uint x = 1u; x < Nx - 1u; x++) {
+			const float dx = (float)x - center.x;
+			const float dy = (float)y - center.y;
+			if(dx*dx + dy*dy > r_meas * r_meas) continue;
+			const ulong n = lbm.index(x, y, z_up);
+			if((lbm.flags[n] & (TYPE_S|TYPE_E)) == TYPE_S) continue;
+			const double ux = (double)units.si_u(lbm.u.x[n]);
+			const double uy = (double)units.si_u(lbm.u.y[n]);
+			const double uz = (double)units.si_u(lbm.u.z[n]);
+			const double u_ax = -uz; // flow moves from +Z to -Z
+			const double ps = (double)units.si_p(units.p_from_rho(lbm.rho[n]));
+			const double pt = ps + 0.5 * (double)fluid_density * (ux*ux + uy*uy + uz*uz);
+			up_uz_sum += u_ax;
+			up_ps_sum += ps;
+			up_pt_sum += pt;
+			q_intake_m3s += u_ax * dA_m2;
+			up_pts++;
+		}
+	}
+
+	// Downstream plane metrics
+	vector<double> down_u_ax;
+	double down_uz_sum = 0.0, down_ps_sum = 0.0, down_pt_sum = 0.0, q_axial_m3s = 0.0;
+	double down_max_ax = -1e9, down_min_ax = 1e9;
+	uint down_pts = 0u, recirc_pts = 0u;
+
+	const int N_BINS = 12;
+	vector<double> bin_sum(N_BINS, 0.0);
+	vector<uint> bin_cnt(N_BINS, 0u);
+
+	for(uint y = 1u; y < Ny - 1u; y++) {
+		for(uint x = 1u; x < Nx - 1u; x++) {
+			const float dx = (float)x - center.x;
+			const float dy = (float)y - center.y;
+			const float r_cell = sqrtf(dx*dx + dy*dy);
+			if(r_cell > r_meas) continue;
+			const ulong n = lbm.index(x, y, z_down);
+			if((lbm.flags[n] & (TYPE_S|TYPE_E)) == TYPE_S) continue;
+			const double ux = (double)units.si_u(lbm.u.x[n]);
+			const double uy = (double)units.si_u(lbm.u.y[n]);
+			const double uz = (double)units.si_u(lbm.u.z[n]);
+			const double u_ax = -uz;
+			const double ps = (double)units.si_p(units.p_from_rho(lbm.rho[n]));
+			const double pt = ps + 0.5 * (double)fluid_density * (ux*ux + uy*uy + uz*uz);
+
+			down_u_ax.push_back(u_ax);
+			down_uz_sum += u_ax;
+			down_ps_sum += ps;
+			down_pt_sum += pt;
+			q_axial_m3s += u_ax * dA_m2;
+			if(u_ax > down_max_ax) down_max_ax = u_ax;
+			if(u_ax < down_min_ax) down_min_ax = u_ax;
+			if(u_ax < 0.0) recirc_pts++;
+			down_pts++;
+
+			const int b = clamp((int)((r_cell / r_meas) * (float)N_BINS), 0, N_BINS - 1);
+			bin_sum[b] += u_ax;
+			bin_cnt[b]++;
+		}
+	}
+
+	const double mean_ax_down = down_pts > 0u ? down_uz_sum / (double)down_pts : 0.0;
+	const double mean_ax_up = up_pts > 0u ? up_uz_sum / (double)up_pts : 0.0;
+	const double ps_up_mean = up_pts > 0u ? up_ps_sum / (double)up_pts : 0.0;
+	const double pt_up_mean = up_pts > 0u ? up_pt_sum / (double)up_pts : 0.0;
+	const double ps_down_mean = down_pts > 0u ? down_ps_sum / (double)down_pts : 0.0;
+	const double pt_down_mean = down_pts > 0u ? down_pt_sum / (double)down_pts : 0.0;
+
+	// Velocity spatial uniformity index: gamma = 1 - sum(|u - u_mean|) / (2 * N * |u_mean|)
+	double abs_dev_sum = 0.0;
+	for(double v : down_u_ax) abs_dev_sum += fabs(v - mean_ax_down);
+	double uniformity_index = 0.0;
+	if(down_pts > 0u && fabs(mean_ax_down) > 1e-6) {
+		uniformity_index = fmax(0.0, fmin(1.0, 1.0 - abs_dev_sum / (2.0 * (double)down_pts * fabs(mean_ax_down))));
+	}
+	const double recirc_pct = down_pts > 0u ? (100.0 * (double)recirc_pts / (double)down_pts) : 0.0;
+
+	// Radial discharge control cylinder around fan periphery (captures centrifugal blower discharge)
+	double ur_sum = 0.0, ps_rad_sum = 0.0, pt_rad_sum = 0.0;
+	uint rad_pts = 0u;
+	const float r_cyl_in = 1.08f * radius, r_cyl_out = 1.22f * radius, z_cyl_half = 0.35f * radius;
+	for(uint z = max(2u, (uint)(center.z - z_cyl_half)); z <= min(Nz - 3u, (uint)(center.z + z_cyl_half)); z++) {
+		for(uint y = 2u; y < Ny - 2u; y++) {
+			for(uint x = 2u; x < Nx - 2u; x++) {
+				const float dx = (float)x - center.x;
+				const float dy = (float)y - center.y;
+				const float r_xy = sqrtf(dx*dx + dy*dy);
+				if(r_xy < r_cyl_in || r_xy > r_cyl_out) continue;
+				const ulong n = lbm.index(x, y, z);
+				if((lbm.flags[n] & (TYPE_S|TYPE_E)) == TYPE_S) continue;
+				const double ux = (double)units.si_u(lbm.u.x[n]);
+				const double uy = (double)units.si_u(lbm.u.y[n]);
+				const double uz = (double)units.si_u(lbm.u.z[n]);
+				const double u_rad = (ux * (double)dx + uy * (double)dy) / (double)fmaxf(r_xy, 1e-6f);
+				const double ps = (double)units.si_p(units.p_from_rho(lbm.rho[n]));
+				const double pt = ps + 0.5 * (double)fluid_density * (ux*ux + uy*uy + uz*uz);
+				ur_sum += u_rad;
+				ps_rad_sum += ps;
+				pt_rad_sum += pt;
+				rad_pts++;
+			}
+		}
+	}
+	const double r_cyl_m = 1.15 * (double)radius * dx_m;
+	const double h_cyl_m = (2.0 * (double)z_cyl_half) * dx_m;
+	const double cyl_area_m2 = 2.0 * pi * r_cyl_m * h_cyl_m;
+	const double mean_ur_rad = rad_pts > 0u ? ur_sum / (double)rad_pts : 0.0;
+	const double q_radial_m3s = mean_ur_rad * cyl_area_m2;
+	const double ps_rad_mean = rad_pts > 0u ? ps_rad_sum / (double)rad_pts : 0.0;
+	const double pt_rad_mean = rad_pts > 0u ? pt_rad_sum / (double)rad_pts : 0.0;
+
+	// Effective discharge flow & pressure rise combining axial and radial discharge paths cleanly
+	const double q_effective_m3s = fmax(fmax(q_axial_m3s, 0.0) + fmax(q_radial_m3s, 0.0), fmax(q_intake_m3s, 0.0));
+	const double q_effective_cfm = q_effective_m3s * 2118.880003;
+	const double dp_static_axial_pa = ps_down_mean - ps_up_mean;
+	const double dp_total_axial_pa = pt_down_mean - pt_up_mean;
+	const double dp_static_radial_pa = ps_rad_mean - ps_up_mean;
+	const double dp_total_radial_pa = pt_rad_mean - pt_up_mean;
+	// Select primary discharge pressure rise weighted by axial vs radial flow dominance
+	const bool radial_dominant = (q_radial_m3s > q_axial_m3s * 1.15 && q_radial_m3s > 1e-5);
+	const double dp_static_pa = radial_dominant ? dp_static_radial_pa : dp_static_axial_pa;
+	const double dp_total_pa = radial_dominant ? dp_total_radial_pa : dp_total_axial_pa;
+
+	const double air_power_W = fmax(0.0, q_effective_m3s * dp_total_pa);
+	const bool efficiency_valid = false;
+	const double efficiency_pct = 0.0;
+
+	// Mean wake vorticity magnitude |curl(u)| in downstream wake region
+	double vort_sum = 0.0;
+	uint vort_pts = 0u;
+	const uint z_vort_lo = max(3u, z_down);
+	const uint z_vort_hi = min(Nz - 3u, max(z_vort_lo + 1u, (uint)(center.z - 0.30f * radius)));
+	for(uint z = z_vort_lo; z <= z_vort_hi; z++) {
+		for(uint y = 2u; y < Ny - 2u; y++) {
+			for(uint x = 2u; x < Nx - 2u; x++) {
+				const float dx = (float)x - center.x;
+				const float dy = (float)y - center.y;
+				if(dx*dx + dy*dy > r_meas * r_meas) continue;
+				const ulong n = lbm.index(x, y, z);
+				if((lbm.flags[n] & (TYPE_S|TYPE_E)) == TYPE_S) continue;
+				const double inv2dx = 1.0 / (2.0 * dx_m);
+				const double duy_dx = ((double)units.si_u(lbm.u.y[lbm.index(x+1u,y,z)]) - (double)units.si_u(lbm.u.y[lbm.index(x-1u,y,z)])) * inv2dx;
+				const double dux_dy = ((double)units.si_u(lbm.u.x[lbm.index(x,y+1u,z)]) - (double)units.si_u(lbm.u.x[lbm.index(x,y-1u,z)])) * inv2dx;
+				const double duz_dy = ((double)units.si_u(lbm.u.z[lbm.index(x,y+1u,z)]) - (double)units.si_u(lbm.u.z[lbm.index(x,y-1u,z)])) * inv2dx;
+				const double duy_dz = ((double)units.si_u(lbm.u.y[lbm.index(x,y,z+1u)]) - (double)units.si_u(lbm.u.y[lbm.index(x,y,z-1u)])) * inv2dx;
+				const double dux_dz = ((double)units.si_u(lbm.u.x[lbm.index(x,y,z+1u)]) - (double)units.si_u(lbm.u.x[lbm.index(x,y,z-1u)])) * inv2dx;
+				const double duz_dx = ((double)units.si_u(lbm.u.z[lbm.index(x+1u,y,z)]) - (double)units.si_u(lbm.u.z[lbm.index(x-1u,y,z)])) * inv2dx;
+				const double wx = duz_dy - duy_dz;
+				const double wy = dux_dz - duz_dx;
+				const double wz = duy_dx - dux_dy;
+				vort_sum += sqrt(wx*wx + wy*wy + wz*wz);
+				vort_pts++;
+			}
+		}
+	}
+	const double mean_vorticity_s = vort_pts > 0u ? vort_sum / (double)vort_pts : 0.0;
+
+	// Time-resolved turbulence intensity TI = u'_rms / U_ref
+	double rms_sum = 0.0, mean_speed_sum = 0.0;
+	uint ti_pts = 0u;
+	if(turb_samples >= 2u) {
+		for(uint y = 1u; y < Ny - 1u; y++) {
+			for(uint x = 1u; x < Nx - 1u; x++) {
+				const float dx = (float)x - center.x;
+				const float dy = (float)y - center.y;
+				if(dx*dx + dy*dy > r_meas * r_meas) continue;
+				const ulong n3d = lbm.index(x, y, z_down);
+				if((lbm.flags[n3d] & (TYPE_S|TYPE_E)) == TYPE_S) continue;
+				const ulong n2d = (ulong)x + (ulong)y * (ulong)Nx;
+				const double mux = sum_ux[n2d] / (double)turb_samples;
+				const double muy = sum_uy[n2d] / (double)turb_samples;
+				const double muz = sum_uz[n2d] / (double)turb_samples;
+				const double mu2 = sum_u2[n2d] / (double)turb_samples;
+				const double var_sum = fmax(0.0, mu2 - (mux*mux + muy*muy + muz*muz));
+				const double u_rms = sqrt(var_sum / 3.0);
+				const double speed_mean = sqrt(mux*mux + muy*muy + muz*muz);
+				rms_sum += u_rms;
+				mean_speed_sum += speed_mean;
+				ti_pts++;
+			}
+		}
+	}
+	const double mean_urms_ms = ti_pts > 0u ? rms_sum / (double)ti_pts : 0.0;
+	const double ti_denom = ti_pts > 0u ? fmax(mean_speed_sum / (double)ti_pts, fmax((double)inlet_velocity_ms, 0.25)) : 1.0;
+	const double turbulence_intensity_pct = (turb_samples >= 2u && ti_pts > 0u) ? fmin(100.0, (mean_urms_ms / ti_denom) * 100.0) : -1.0;
+
+	// Export 2D mid-plane XZ slice (y = Ny / 2) for contours & streamlines visualization
+	const uint y_mid = Ny / 2u;
+	const string slice_path = aero_export_dir + "slice_mid_y.json";
+	std::ofstream sf(slice_path);
+	if(sf.is_open()) {
+		sf << std::fixed << std::setprecision(4);
+		sf << "{\n";
+		sf << "  \"nx\": " << Nx << ", \"nz\": " << Nz << ", \"dx_mm\": " << (dx_m * 1000.0) << ",\n";
+		sf << "  \"center_x\": " << center.x << ", \"center_z\": " << center.z << ", \"radius_cells\": " << radius << ",\n";
+		sf << "  \"z_up\": " << z_up << ", \"z_down\": " << z_down << ",\n";
+
+		auto write_slice_array = [&](const string& key, int mode, bool is_int = false) {
+			sf << "  \"" << key << "\": [";
+			for(uint z = 0u; z < Nz; z++) {
+				for(uint x = 0u; x < Nx; x++) {
+					const ulong idx = (ulong)z * (ulong)Nx + (ulong)x;
+					if(idx > 0ull) sf << ",";
+					const ulong n = lbm.index(x, y_mid, z);
+					const bool is_sol = ((lbm.flags[n] & (TYPE_S|TYPE_E)) == TYPE_S);
+					if(is_int) {
+						sf << (is_sol ? 1 : 0);
+					} else if(mode == 0) { // ux
+						sf << (is_sol ? 0.0f : units.si_u(lbm.u.x[n]));
+					} else if(mode == 1) { // uz
+						sf << (is_sol ? 0.0f : units.si_u(lbm.u.z[n]));
+					} else if(mode == 2) { // speed |u|
+						const float ux = units.si_u(lbm.u.x[n]);
+						const float uy = units.si_u(lbm.u.y[n]);
+						const float uz = units.si_u(lbm.u.z[n]);
+						sf << (is_sol ? 0.0f : sqrtf(ux*ux + uy*uy + uz*uz));
+					} else if(mode == 3) { // static pressure Pa
+						sf << (is_sol ? 0.0f : units.si_p(units.p_from_rho(lbm.rho[n])));
+					} else { // vorticity_y in s^-1
+						if(is_sol || x == 0u || x == Nx-1u || z == 0u || z == Nz-1u) {
+							sf << 0.0;
+						} else {
+							const double inv2dx = 1.0 / (2.0 * dx_m);
+							const double dux_dz = ((double)units.si_u(lbm.u.x[lbm.index(x,y_mid,z+1u)]) - (double)units.si_u(lbm.u.x[lbm.index(x,y_mid,z-1u)])) * inv2dx;
+							const double duz_dx = ((double)units.si_u(lbm.u.z[lbm.index(x+1u,y_mid,z)]) - (double)units.si_u(lbm.u.z[lbm.index(x-1u,y_mid,z)])) * inv2dx;
+							sf << (dux_dz - duz_dx);
+						}
+					}
+				}
+			}
+			sf << "]";
+		};
+		write_slice_array("ux", 0); sf << ",\n";
+		write_slice_array("uz", 1); sf << ",\n";
+		write_slice_array("speed", 2); sf << ",\n";
+		write_slice_array("p_static", 3); sf << ",\n";
+		write_slice_array("vorticity_y", 4); sf << ",\n";
+		write_slice_array("solid", 5, true); sf << "\n";
+		sf << "}\n";
+		sf.close();
+	}
+
+	const double total_time = clock_total.stop();
+	const double mlups_avg = (double)lbm.get_N() * (double)lbm.get_t() * 1E-6 / fmax(compute_time, 1e-6);
+	const Device_Info& dev = lbm.get_device().info;
+
+	const string aero_json_path = aero_export_dir + "aero_results.json";
+	std::ofstream af(aero_json_path);
+	if(af.is_open()) {
+		af << std::fixed << std::setprecision(6);
+		af << "{\n";
+		af << "  \"device_name\": \"" << dev.name << "\",\n";
+		af << "  \"compute_units\": " << dev.compute_units << ",\n";
+		af << "  \"grid_nx\": " << Nx << ", \"grid_ny\": " << Ny << ", \"grid_nz\": " << Nz << ",\n";
+		af << "  \"lattice_cells\": " << lbm.get_N() << ",\n";
+		af << "  \"timesteps\": " << lbm.get_t() << ",\n";
+		af << "  \"dx_mm\": " << (dx_m * 1000.0) << ",\n";
+		af << "  \"rpm\": " << rpm << ", \"tip_speed_ms\": " << tip_speed_si << ",\n";
+		af << "  \"mean_axial_velocity_ms\": " << mean_ax_down << ",\n";
+		af << "  \"max_axial_velocity_ms\": " << (down_pts > 0u ? down_max_ax : 0.0) << ",\n";
+		af << "  \"min_axial_velocity_ms\": " << (down_pts > 0u ? down_min_ax : 0.0) << ",\n";
+		af << "  \"mean_inlet_velocity_ms\": " << mean_ax_up << ",\n";
+		af << "  \"velocity_uniformity\": " << uniformity_index << ",\n";
+		af << "  \"recirculation_pct\": " << recirc_pct << ",\n";
+		af << "  \"volumetric_flow_axial_m3s\": " << q_axial_m3s << ",\n";
+		af << "  \"volumetric_flow_radial_m3s\": " << q_radial_m3s << ",\n";
+		af << "  \"volumetric_flow_intake_m3s\": " << q_intake_m3s << ",\n";
+		af << "  \"volumetric_flow_m3s\": " << q_effective_m3s << ",\n";
+		af << "  \"volumetric_flow_cfm\": " << q_effective_cfm << ",\n";
+		af << "  \"inlet_static_pressure_pa\": " << ps_up_mean << ",\n";
+		af << "  \"outlet_static_pressure_pa\": " << ps_down_mean << ",\n";
+		af << "  \"radial_static_pressure_pa\": " << ps_rad_mean << ",\n";
+		af << "  \"static_pressure_rise_pa\": " << dp_static_pa << ",\n";
+		af << "  \"total_pressure_rise_pa\": " << dp_total_pa << ",\n";
+		af << "  \"radial_dominant\": " << (radial_dominant ? "true" : "false") << ",\n";
+		af << "  \"mean_vorticity_s\": " << mean_vorticity_s << ",\n";
+		af << "  \"turbulence_samples\": " << turb_samples << ",\n";
+		af << "  \"mean_u_rms_ms\": " << mean_urms_ms << ",\n";
+		af << "  \"turbulence_intensity_pct\": " << turbulence_intensity_pct << ",\n";
+		af << "  \"torque_available\": " << (torque_available ? "true" : "false") << ",\n";
+		af << "  \"shaft_power_available\": " << (shaft_power_available ? "true" : "false") << ",\n";
+		af << "  \"torque_z_nm\": null,\n";
+		af << "  \"shaft_power_w\": null,\n";
+		af << "  \"air_power_w\": " << air_power_W << ",\n";
+		af << "  \"efficiency_valid\": " << (efficiency_valid ? "true" : "false") << ",\n";
+		af << "  \"efficiency_pct\": null,\n";
+		af << "  \"efficiency_unavailable_reason\": \"FluidX3D stock update_force_field() omits surface-only moving-wall Ladd momentum-exchange (-6*w_i*(c_i*u_w)) on rotating TYPE_S boundaries; torque, shaft power, and fan efficiency are marked unavailable.\",\n";
+		af << "  \"radial_profile_ax_ms\": [";
+		for(int b = 0; b < N_BINS; b++) {
+			if(b > 0) af << ", ";
+			af << (bin_cnt[b] > 0u ? bin_sum[b] / (double)bin_cnt[b] : 0.0);
+		}
+		af << "],\n";
+		af << "  \"init_time_s\": " << init_time << ",\n";
+		af << "  \"compute_time_s\": " << compute_time << ",\n";
+		af << "  \"export_time_s\": " << export_time << ",\n";
+		af << "  \"total_time_s\": " << total_time << ",\n";
+		af << "  \"mlups_peak\": " << mlups_peak << ",\n";
+		af << "  \"mlups_avg\": " << mlups_avg << ",\n";
+		af << "  \"vram_allocated_mb\": " << info.gpu_mem_required << ",\n";
+		af << "  \"exported_frames\": " << exported_frames << ",\n";
+		af << "  \"status\": \"SUCCESS\"\n";
+		af << "}\n";
+		af.close();
+	}
+
+	info.allow_printing.lock();
+	println("\n--- FLUIDX3D_AERO_METRICS_START ---");
+	println("device_name: " + dev.name);
+	println("grid: " + to_string(Nx) + "x" + to_string(Ny) + "x" + to_string(Nz));
+	println("rpm: " + to_string(rpm, 1u) + " | tip_speed_ms: " + to_string(tip_speed_si, 3u));
+	println("mean_axial_velocity_ms: " + to_string((float)mean_ax_down, 4u));
+	println("volumetric_flow_m3s: " + to_string((float)q_effective_m3s, 6u) + " (" + to_string((float)q_effective_cfm, 2u) + " CFM)");
+	println("static_pressure_rise_pa: " + to_string((float)dp_static_pa, 4u) + " | total_pressure_rise_pa: " + to_string((float)dp_total_pa, 4u));
+	println("air_power_w: " + to_string((float)air_power_W, 4u) + " | torque_z_nm: UNAVAILABLE | efficiency_pct: UNAVAILABLE");
+	println("mlups_avg: " + to_string((float)mlups_avg, 2u));
+	println("compute_time_s: " + to_string((float)compute_time, 4u));
+	println("--- FLUIDX3D_AERO_METRICS_END ---\n");
+	info.allow_printing.unlock();
+
+	if(mesh != nullptr) delete mesh;
+	if(headless) running = false;
+}
+
 void main_setup() { // radial fan; required extensions in defines.hpp: FP16S, MOVING_BOUNDARIES, SUBGRID, INTERACTIVE_GRAPHICS or GRAPHICS
 	Clock clock_total;
 
@@ -550,6 +1076,14 @@ void main_setup() { // radial fan; required extensions in defines.hpp: FP16S, MO
 			config_file = get_exe_path() + "experiment_config.cfg";
 		} else if(std::filesystem::exists("experiment_config.cfg")) {
 			config_file = "experiment_config.cfg";
+		}
+	}
+
+	if(!config_file.empty() && std::filesystem::exists(config_file)) {
+		Configuration_File cfg_check(config_file);
+		if(cfg_check.value<bool>("aero_mode", false)) {
+			run_aero_benchmark(cfg_check, config_file);
+			return;
 		}
 	}
 

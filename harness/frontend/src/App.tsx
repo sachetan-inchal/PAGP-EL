@@ -9,6 +9,7 @@ import { ConfigureView } from './views/ConfigureView';
 import { ExecutionView } from './views/ExecutionView';
 import { ResultsView } from './views/ResultsView';
 import { HistoryView } from './views/HistoryView';
+import { AeroLabView } from './views/AeroLabView';
 import { fetchAutoTuneOverview, fetchSystemInfo, runExperiment } from './api';
 import {
   AutoTuneOverview,
@@ -266,6 +267,11 @@ export function App() {
             }}
             linkedSimulationConfig={simConfig}
           />
+        )}
+
+        {/* TAB 6: AERODYNAMIC FAN BENCHMARKING LABORATORY */}
+        {currentTab === 'aerolab' && (
+          <AeroLabView devices={systemInfo?.devices || []} />
         )}
       </main>
 

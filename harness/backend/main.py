@@ -8,7 +8,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 import csv
 import io
@@ -27,7 +27,30 @@ from database import (
     save_autotune_run,
     get_latest_autotune_run,
     get_all_autotune_runs,
-    clear_all_autotune_runs
+    clear_all_autotune_runs,
+    create_aero_benchmark,
+    get_aero_benchmark,
+    list_aero_benchmarks,
+    save_aero_results,
+)
+from aero_mesh import (
+    AERO_MODELS_DIR,
+    load_mesh_file,
+    inspect_and_validate_mesh,
+    extract_preview_data,
+    write_binary_stl,
+)
+from aero_lab import (
+    AERO_RESULTS_DIR,
+    AeroBenchmarkConfig,
+    AeroRankingWeights,
+    get_active_models,
+    save_active_models,
+    reset_slot_to_canonical,
+    compute_normalization_table,
+    compute_rankings_and_insights,
+    generate_aero_run_id,
+    run_aero_benchmark_task,
 )
 from gpu_engine import gpu_engine
 from config_manager import (
@@ -550,6 +573,216 @@ def get_benchmark_status(batch_id: str):
 def get_all_benchmarks():
     """Returns history list of all automated benchmark suites."""
     return list_batches()
+
+# =============================================================================
+# Aerodynamic Fan Benchmarking Laboratory Endpoints
+# =============================================================================
+
+@app.get("/api/aero/models")
+def get_aero_models():
+    """Returns active Fan A, B, C models with validation metadata and 3D mesh preview geometry."""
+    models = get_active_models()
+    out = {}
+    for sk in ["fan_a", "fan_b", "fan_c"]:
+        m = dict(models[sk])
+        try:
+            verts, tris, _ = load_mesh_file(Path(m["stl_path"]))
+            m["preview"] = extract_preview_data(verts, tris, max_tris=2500)
+        except Exception as e:
+            m["preview"] = None
+            m["preview_error"] = str(e)
+        out[sk] = m
+    return {"models": out, "normalization_100mm": compute_normalization_table(models, 100.0)}
+
+
+@app.post("/api/aero/models/{slot_key}/upload")
+async def upload_aero_model(
+    slot_key: str,
+    file: UploadFile = File(...),
+    name: str = Form(""),
+    manufacturer_model: str = Form("Custom Imported CAD Model"),
+    source_url: str = Form("Local User Upload"),
+):
+    """Imports and validates a custom STL or OBJ mesh into Fan A, B, or C."""
+    if slot_key not in ("fan_a", "fan_b", "fan_c"):
+        raise HTTPException(status_code=400, detail="slot_key must be fan_a, fan_b, or fan_c")
+
+    orig_name = file.filename or f"{slot_key}.stl"
+    upload_dir = AERO_MODELS_DIR / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    raw_path = upload_dir / f"{slot_key}_{orig_name}"
+
+    content = await file.read()
+    raw_path.write_bytes(content)
+
+    try:
+        verts, tris, load_warns = load_mesh_file(raw_path)
+        validation = inspect_and_validate_mesh(verts, tris)
+        validation["warnings"] = list(dict.fromkeys(load_warns + validation.get("warnings", [])))
+        if not validation["valid"]:
+            raise HTTPException(status_code=422, detail="; ".join(validation["errors"]))
+
+        # Store standardized binary STL copy
+        bin_path = upload_dir / f"{slot_key}_converted.stl"
+        write_binary_stl(bin_path, verts, tris, f"Uploaded {orig_name}")
+
+        models = get_active_models()
+        slot_letter = {"fan_a": "A", "fan_b": "B", "fan_c": "C"}[slot_key]
+        models[slot_key] = {
+            "slot": slot_letter,
+            "model_id": "custom_upload",
+            "name": name.strip() or f"Fan {slot_letter}: {Path(orig_name).stem}",
+            "manufacturer_model": manufacturer_model,
+            "source_url": source_url,
+            "blade_geometry": f"Imported {Path(orig_name).suffix.upper()} ({validation['triangle_count']} triangles)",
+            "stl_path": str(bin_path),
+            "filename": bin_path.name,
+            "source_type": "custom_upload",
+            "validation": validation,
+        }
+        save_active_models(models)
+        resp_model = dict(models[slot_key])
+        resp_model["preview"] = extract_preview_data(verts, tris, max_tris=2500)
+        return {"model": resp_model}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/api/aero/models/{slot_key}/reset")
+def reset_aero_model(slot_key: str):
+    """Restores a fan slot back to its canonical SDF design."""
+    try:
+        models = reset_slot_to_canonical(slot_key)
+        m = dict(models[slot_key])
+        verts, tris, _ = load_mesh_file(Path(m["stl_path"]))
+        m["preview"] = extract_preview_data(verts, tris, max_tris=2500)
+        return {"model": m}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/aero/normalize")
+def preview_aero_normalization(payload: Dict[str, Any]):
+    """Computes uniform scaling normalization table for the specified reference diameter."""
+    ref_d = float(payload.get("ref_diameter_mm", 100.0))
+    if ref_d < 20.0 or ref_d > 500.0:
+        raise HTTPException(status_code=422, detail="ref_diameter_mm must be between 20 and 500 mm.")
+    models = get_active_models()
+    return {"ref_diameter_mm": ref_d, "table": compute_normalization_table(models, ref_d)}
+
+
+@app.post("/api/aero/run")
+async def start_aero_benchmark(cfg: AeroBenchmarkConfig, background_tasks: BackgroundTasks):
+    """Queues and executes a controlled 3-fan FluidX3D aerodynamic comparison."""
+    if runner.lock.locked():
+        raise HTTPException(
+            status_code=409,
+            detail=f"GPU engine is busy ({runner.current_exp_id}). Sequential execution protects benchmark integrity."
+        )
+    models = get_active_models()
+    run_id = generate_aero_run_id()
+    create_aero_benchmark(run_id, cfg.name, cfg.model_dump(), models)
+    background_tasks.add_task(run_aero_benchmark_task, run_id, cfg)
+    return {"run_id": run_id, "status": "pending", "message": f"Aerodynamic benchmark {run_id} queued."}
+
+
+@app.get("/api/aero/runs")
+def get_aero_runs():
+    return list_aero_benchmarks()
+
+
+@app.get("/api/aero/runs/{run_id}")
+def get_aero_run_detail(run_id: str):
+    rec = get_aero_benchmark(run_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Aerodynamic benchmark run not found.")
+    return rec
+
+
+@app.post("/api/aero/runs/{run_id}/rank")
+def recompute_aero_ranking(run_id: str, payload: AeroRankingWeights):
+    """Recomputes multi-objective composite ranking dynamically with user weights."""
+    rec = get_aero_benchmark(run_id)
+    if not rec or rec.get("status") != "completed":
+        raise HTTPException(status_code=400, detail="Completed aerodynamic benchmark required.")
+    res = rec["results"]
+    updated_rank = compute_rankings_and_insights(
+        res["fans"],
+        payload.weights,
+        res["comparison_mode"],
+        res["rpm_magnitude"],
+        res["tip_speed_ms"],
+    )
+    res["ranking_and_insights"] = updated_rank
+    save_aero_results(run_id, "completed", res, rec.get("log_tail", ""))
+    return updated_rank
+
+
+@app.get("/api/aero/runs/{run_id}/slice/{slot_key}")
+def get_aero_slice(run_id: str, slot_key: str):
+    """Serves 2D mid-plane XZ velocity/pressure/vorticity slice data from FluidX3D."""
+    if slot_key not in ("fan_a", "fan_b", "fan_c"):
+        raise HTTPException(status_code=400, detail="Invalid slot key.")
+    slice_file = (AERO_RESULTS_DIR / run_id / slot_key / "slice_mid_y.json").resolve()
+    if not str(slice_file).startswith(str(AERO_RESULTS_DIR.resolve())) or not slice_file.exists():
+        raise HTTPException(status_code=404, detail="Slice data not found.")
+    return FileResponse(slice_file, media_type="application/json")
+
+
+@app.get("/api/aero/runs/{run_id}/files/{slot_key}/{filename}")
+def get_aero_file(run_id: str, slot_key: str, filename: str):
+    if slot_key not in ("fan_a", "fan_b", "fan_c"):
+        raise HTTPException(status_code=400, detail="Invalid slot key.")
+    target = (AERO_RESULTS_DIR / run_id / slot_key / filename).resolve()
+    if not str(target).startswith(str(AERO_RESULTS_DIR.resolve())) or not target.exists():
+        raise HTTPException(status_code=404, detail="File not found.")
+    media = "image/png" if target.suffix.lower() == ".png" else "application/octet-stream"
+    return FileResponse(target, media_type=media)
+
+
+@app.get("/api/aero/runs/{run_id}/export/csv")
+def export_aero_csv(run_id: str):
+    rec = get_aero_benchmark(run_id)
+    if not rec or not rec.get("results"):
+        raise HTTPException(status_code=404, detail="Completed results not found.")
+    res = rec["results"]
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Slot", "Fan Name", "Original D (mm)", "Normalized D (mm)", "Scale Factor",
+        "RPM", "Tip Speed (m/s)", "Mean Axial Vel (m/s)", "Volumetric Flow (m3/s)",
+        "Volumetric Flow (CFM)", "Static dP (Pa)", "Total dP (Pa)", "Uniformity (0-1)",
+        "Recirculation (%)", "Turbulence Intensity (%)", "Mean Vorticity (1/s)",
+        "Air Power (W)", "Torque / Shaft Power / Efficiency", "Compute Time (s)"
+    ])
+    fans = res.get("fans", {})
+    norm_map = {r["slot_key"]: r for r in res.get("normalization_table", [])}
+    for sk in ["fan_a", "fan_b", "fan_c"]:
+        if sk not in fans:
+            continue
+        f = fans[sk]
+        m = f["metrics"]
+        n = norm_map.get(sk, {})
+        writer.writerow([
+            f["slot"], f["name"], n.get("original_diameter_mm"), n.get("normalized_diameter_mm"),
+            n.get("scale_factor"), m.get("rpm_magnitude"), m.get("tip_speed_ms"),
+            round(m.get("mean_axial_velocity_ms", 0), 4), round(m.get("volumetric_flow_m3s", 0), 6),
+            round(m.get("volumetric_flow_cfm", 0), 2), round(m.get("static_pressure_rise_pa", 0), 3),
+            round(m.get("total_pressure_rise_pa", 0), 3), round(m.get("velocity_uniformity", 0), 4),
+            round(m.get("recirculation_pct", 0), 2),
+            round(m.get("turbulence_intensity_pct", 0), 2) if m.get("turbulence_intensity_pct", -1) >= 0 else "Unavailable",
+            round(m.get("mean_vorticity_s", 0), 2), round(m.get("air_power_w", 0), 4),
+            "Unavailable (moving-boundary Ladd force extension needed)",
+            round(m.get("compute_time_s", 0), 3),
+        ])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={run_id}_aerodynamic_comparison.csv"}
+    )
+
 
 # Mount frontend production build if available
 FRONTEND_DIST = PROJECT_ROOT / "harness" / "frontend" / "dist"

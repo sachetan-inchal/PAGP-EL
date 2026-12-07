@@ -1,0 +1,98 @@
+{
+  "fan_a": {
+    "slot": "A",
+    "model_id": "sdf_swept_axial",
+    "name": "Fan A: Swept-Tip Axial Blade",
+    "manufacturer_model": "Parametric SDF Benchmark Model (Noctua-Style Twisted Airfoil)",
+    "source_url": "Implicit SDF Equation f1(x,y,z) <= 0",
+    "blade_geometry": "Variable-pitch twisted airfoil (root 55 deg -> tip 22 deg), forward tip sweep k_s=0.45, t_b=0.035",
+    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_a_swept_axial.stl",
+    "filename": "fan_a_swept_axial.stl",
+    "source_type": "sdf_parametric",
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "warnings": [],
+      "triangle_count": 84760,
+      "vertex_count": 41938,
+      "is_watertight": true,
+      "boundary_edges": 0,
+      "non_manifold_edges": 0,
+      "detected_unit": "mm",
+      "original_bbox_mm": [
+        119.595,
+        119.69,
+        21.6
+      ],
+      "original_diameter_mm": 120.0,
+      "axial_height_mm": 21.6,
+      "hub_diameter_mm": 30.0,
+      "hub_to_tip_ratio": 0.25,
+      "blade_count": 7
+    }
+  },
+  "fan_b": {
+    "slot": "B",
+    "model_id": "sdf_toroidal",
+    "name": "Fan B: Closed-Loop Toroidal Propeller",
+    "manufacturer_model": "Parametric SDF Benchmark Model (MIT-Style Closed-Loop Toroidal Rotor)",
+    "source_url": "Implicit SDF Equation f2(x,y,z) <= 0",
+    "blade_geometry": "3 closed-loop helical toroidal loops (a=0.375, b=0.12, t_c=0.032, k_t=1.2), zero open blade tips",
+    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_b_toroidal.stl",
+    "filename": "fan_b_toroidal.stl",
+    "source_type": "sdf_parametric",
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "warnings": [],
+      "triangle_count": 16548,
+      "vertex_count": 8280,
+      "is_watertight": true,
+      "boundary_edges": 0,
+      "non_manifold_edges": 0,
+      "detected_unit": "mm",
+      "original_bbox_mm": [
+        73.285,
+        83.263,
+        16.56
+      ],
+      "original_diameter_mm": 94.855,
+      "axial_height_mm": 16.56,
+      "hub_diameter_mm": 23.714,
+      "hub_to_tip_ratio": 0.25,
+      "blade_count": 3
+    }
+  },
+  "fan_c": {
+    "slot": "C",
+    "model_id": "sdf_centrifugal",
+    "name": "Fan C: Backward-Curved Centrifugal Impeller",
+    "manufacturer_model": "Parametric SDF Benchmark Model (Logarithmic Spiral Radial Blower)",
+    "source_url": "Implicit SDF Equation f3(x,y,z) <= 0",
+    "blade_geometry": "9 backward-curved log-spiral vanes (gamma=38 deg, t_v=0.03) with solid bottom backplate (t_p=0.04)",
+    "stl_path": "C:\\Users\\Sachetan\\Desktop\\FluidX3D\\harness\\aero_models\\fan_c_centrifugal.stl",
+    "filename": "fan_c_centrifugal.stl",
+    "source_type": "sdf_parametric",
+    "validation": {
+      "valid": true,
+      "errors": [],
+      "warnings": [],
+      "triangle_count": 157388,
+      "vertex_count": 78696,
+      "is_watertight": true,
+      "boundary_edges": 0,
+      "non_manifold_edges": 0,
+      "detected_unit": "mm",
+      "original_bbox_mm": [
+        109.59,
+        109.437,
+        19.8
+      ],
+      "original_diameter_mm": 110.006,
+      "axial_height_mm": 19.8,
+      "hub_diameter_mm": 27.502,
+      "hub_to_tip_ratio": 0.25,
+      "blade_count": 9
+    }
+  }
+}

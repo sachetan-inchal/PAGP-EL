@@ -1,5 +1,5 @@
 import React from 'react';
-import { Cpu, Activity, Sliders, Database, CheckCircle2, Zap, Wind, ShieldCheck } from 'lucide-react';
+import { Cpu, Activity, Sliders, Database, CheckCircle2, Zap, Wind, ShieldCheck, Fan } from 'lucide-react';
 import { OpenCLDevice } from '../types';
 
 interface HeaderProps {
@@ -58,6 +58,12 @@ export const Header: React.FC<HeaderProps> = ({
       label: 'Metric 4: Accuracy & Speedup',
       icon: CheckCircle2,
       status: metricStatuses.metric4_accuracy
+    },
+    {
+      id: 'aerolab',
+      label: 'Aerodynamic Benchmarking',
+      icon: Fan,
+      status: null
     },
   ];
 

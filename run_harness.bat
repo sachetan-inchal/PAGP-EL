@@ -9,8 +9,10 @@ echo   Parallel ^& GPU Programming (PAGP) Capstone Project
 echo ===============================================================================
 echo.
 
-:: Ensure MinGW64 is in PATH for any native compilation
-set "PATH=C:\Users\rishi\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin;%PATH%"
+:: Ensure MinGW64 is in PATH if present in standard locations
+if exist "C:\Users\rishi\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin" (
+    set "PATH=C:\Users\rishi\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin;%PATH%"
+)
 
 :: 1. Verify Python installation
 where python >nul 2>&1
@@ -33,21 +35,24 @@ if %errorlevel% neq 0 (
     echo [INFO] Python dependencies verified.
 )
 
-:: 3. Check if frontend production bundle exists
-echo [2/3] Checking frontend UI bundle...
-if not exist "%~dp0harness\frontend\dist\index.html" (
-    echo [INFO] Frontend production build not found. Building with npm...
-    where npm >nul 2>&1
-    if %errorlevel% equ 0 (
-        cd /d "%~dp0harness\frontend"
+:: 3. Build or update frontend bundle
+echo [2/3] Compiling latest frontend UI bundle...
+where npm >nul 2>&1
+if %errorlevel% equ 0 (
+    cd /d "%~dp0harness\frontend"
+    if not exist "node_modules\" (
+        echo [INFO] Installing frontend dependencies...
         call npm install
-        call npm run build
-        cd /d "%~dp0"
-    ) else (
-        echo [WARNING] npm was not found. Frontend may need to be built manually.
     )
+    call npm run build
+    cd /d "%~dp0"
+    echo [INFO] Frontend bundle compiled successfully.
 ) else (
-    echo [INFO] Frontend bundle ready.
+    if exist "%~dp0harness\frontend\dist\index.html" (
+        echo [WARNING] npm was not found; serving existing cached frontend bundle.
+    ) else (
+        echo [ERROR] npm was not found and no dist bundle exists! Please install Node.js.
+    )
 )
 
 :: 4. Launch web server and browser

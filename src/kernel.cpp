@@ -2389,6 +2389,72 @@ string opencl_c_container() { return R( // ########################## begin of O
 	if(p.x>=x0-1.0f&&p.y>=y0-1.0f&&p.z>=z0-1.0f&&p.x<=x1+1.0f&&p.y<=y1+1.0f&&p.z<=z1+1.0f) flags[n] &= ~flag;
 } // unvoxelize_mesh()
 
+)+R(kernel void voxelize_sdf_rotor(global fpxx* fi, global float* u, global uchar* flags, const ulong t, const uchar flag, const uint sdf_type, const float cx, const float cy, const float cz, const float radius, const float omega, const float angle) {
+	const uxx n = get_global_id(0);
+	if(n>=(uxx)def_N||is_halo(n)) return;
+	const uint3 xyz = coordinates(n);
+	const float dx = (float)xyz.x-cx;
+	const float dy = (float)xyz.y-cy;
+	const float dz = (float)xyz.z-cz;
+	const float r_cells = sqrt(dx*dx+dy*dy);
+	if(r_cells>1.12f*radius||fabs(dz)>0.28f*radius) return;
+
+	const float r = r_cells/fmax(radius, 1.0f);
+	const float theta = atan2(dy, dx);
+	const float zeta = dz/fmax(radius, 1.0f);
+	const float theta_rot = theta-angle;
+	const float r_hub = 0.25f;
+	const float d_hub = fmax(r-r_hub, fabs(zeta)-0.18f);
+	float sdf_val = 1.0f;
+
+	if(sdf_type==1u) { // 1. Swept-Tip Axial Blade (Noctua-Style Twisted Airfoil Rotor)
+		const float N = 7.0f;
+		const float beta = radians(55.0f)+(radians(22.0f)-radians(55.0f))*clamp(r, 0.0f, 1.2f);
+		const float phi_sweep = 0.45f*r*r*r;
+		const float psi_1 = (1.0f/N)*asin(clamp(sin(N*(theta_rot+phi_sweep)), -1.0f, 1.0f));
+		const float d_blade = fmax(fabs(r*psi_1*sin(beta)-zeta*cos(beta))-0.0175f, fmax(r-1.0f, fabs(zeta)-0.20f));
+		sdf_val = fmin(d_hub, d_blade);
+	} else if(sdf_type==2u) { // 2. Closed-Loop Toroidal Propeller
+		const float a = 0.375f, b = 0.12f, t_c = 0.032f, k_t = 1.2f, r_c = 0.625f;
+		const float theta_loop = theta_rot-k_t*zeta;
+		const float d_ring = sqrt(sq((r-r_c)/a)+sq(zeta/b))-1.0f;
+		float min_loop = 1e6f;
+		for(int k=0; k<3; k++) {
+			const float alpha_k = 2.0943951f*(float)k; // 2*pi*k/3
+			const float diff = theta_loop-alpha_k;
+			const float wrapped = atan2(sin(diff), cos(diff));
+			const float d_loop_k = sqrt(sq(a*d_ring)+sq(r*wrapped))-t_c;
+			min_loop = fmin(min_loop, d_loop_k);
+		}
+		sdf_val = fmin(d_hub, min_loop);
+	} else if(sdf_type==3u) { // 3. Backward-Curved Centrifugal Impeller
+		const float N = 9.0f, tan_gamma = 0.7812856f; // tan(38 deg)
+		const float d_backplate = fmax(r-1.0f, fabs(zeta+0.16f)-0.02f);
+		const float theta_spiral = theta_rot+tan_gamma*log(fmax(r, r_hub)/r_hub);
+		const float psi_3 = (1.0f/N)*asin(clamp(sin(N*theta_spiral), -1.0f, 1.0f));
+		const float d_vane = fmax(fabs(r*psi_3)-0.015f, fmax(r-1.0f, fmax(r_hub-r, fabs(zeta)-0.16f)));
+		sdf_val = fmin(d_hub, fmin(d_backplate, d_vane));
+	}
+
+	// Conservative sub-grid half-voxel capture ensures continuous watertight solid barrier for thin blades
+	const float margin = 0.45f/fmax(radius, 1.0f);
+	const bool inside = (sdf_val<=margin);
+	uchar flagsn = flags[n];
+	if(inside) {
+		flagsn = (flagsn&~TYPE_BO)|flag;
+		store3(u, n, (float3)(-omega*dy, omega*dx, 0.0f));
+	} else if((flagsn&TYPE_BO)==TYPE_S&&(flagsn&TYPE_XY)==(flag&TYPE_XY)) {
+		const float3 un = load3(u, n);
+		uxx j[def_velocity_set];
+		neighbors(n, j);
+		float feq[def_velocity_set];
+		calculate_f_eq(1.0f, un.x, un.y, un.z, feq);
+		store_f(n, feq, fi, j, t);
+		flagsn = (flagsn&TYPE_BO)==TYPE_MS ? flagsn&~TYPE_MS : flagsn&~flag;
+	}
+	flags[n] = flagsn;
+} // voxelize_sdf_rotor()
+
 
 
 // ################################################## graphics code ##################################################

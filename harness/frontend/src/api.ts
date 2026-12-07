@@ -192,3 +192,103 @@ export function getAutoTuneExportCSVUrl(): string {
 export function getAutoTuneExportJSONUrl(): string {
   return `${API_BASE}/autotune/export/json`;
 }
+
+// ============================================================================
+// Aerodynamic Fan Benchmarking Laboratory API Functions
+// ============================================================================
+
+export async function fetchAeroModels(): Promise<{
+  models: Record<string, import('./types').AeroFanModel>;
+  normalization_100mm: import('./types').AeroNormRow[];
+}> {
+  const res = await fetch(`${API_BASE}/aero/models`);
+  if (!res.ok) throw new Error(`Failed to fetch Aero models: ${res.statusText}`);
+  return res.json();
+}
+
+export async function uploadAeroModel(
+  slotKey: string,
+  file: File,
+  name: string,
+  manufacturerModel: string,
+  sourceUrl: string
+): Promise<{ model: import('./types').AeroFanModel }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('name', name);
+  form.append('manufacturer_model', manufacturerModel);
+  form.append('source_url', sourceUrl);
+  const res = await fetch(`${API_BASE}/aero/models/${slotKey}/upload`, {
+    method: 'POST',
+    body: form
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed to upload mesh (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function resetAeroModel(slotKey: string): Promise<{ model: import('./types').AeroFanModel }> {
+  const res = await fetch(`${API_BASE}/aero/models/${slotKey}/reset`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to reset fan model');
+  return res.json();
+}
+
+export async function previewAeroNormalization(refDiameterMm: number): Promise<{
+  ref_diameter_mm: number;
+  table: import('./types').AeroNormRow[];
+}> {
+  const res = await fetch(`${API_BASE}/aero/normalize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ref_diameter_mm: refDiameterMm })
+  });
+  if (!res.ok) throw new Error('Normalization preview failed');
+  return res.json();
+}
+
+export async function startAeroBenchmark(cfg: import('./types').AeroBenchmarkConfig): Promise<{ run_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/aero/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cfg)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Failed to start benchmark (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchAeroRuns(): Promise<import('./types').AeroBenchmarkRecord[]> {
+  const res = await fetch(`${API_BASE}/aero/runs`);
+  if (!res.ok) throw new Error('Failed to load aero runs');
+  return res.json();
+}
+
+export async function fetchAeroRunDetail(runId: string): Promise<import('./types').AeroBenchmarkRecord> {
+  const res = await fetch(`${API_BASE}/aero/runs/${runId}`);
+  if (!res.ok) throw new Error('Failed to fetch run detail');
+  return res.json();
+}
+
+export async function fetchAeroSlice(runId: string, slotKey: string): Promise<import('./types').AeroSliceData> {
+  const res = await fetch(`${API_BASE}/aero/runs/${runId}/slice/${slotKey}`);
+  if (!res.ok) throw new Error('Slice not found');
+  return res.json();
+}
+
+export async function recomputeAeroRanking(runId: string, weights: Record<string, number>): Promise<any> {
+  const res = await fetch(`${API_BASE}/aero/runs/${runId}/rank`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ weights })
+  });
+  if (!res.ok) throw new Error('Failed to recompute ranking');
+  return res.json();
+}
+
+export function getAeroExportCsvUrl(runId: string): string {
+  return `${API_BASE}/aero/runs/${runId}/export/csv`;
+}
